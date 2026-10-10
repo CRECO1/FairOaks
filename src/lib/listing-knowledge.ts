@@ -151,6 +151,76 @@ function describe(l: WebListing, origin: string): string {
   return lines.join('\n');
 }
 
+// ── Commercial: the CRM's own inventory ───────────────────────────────────────
+// crecotx.com only carries what is marketed on the site right now. Properties CRECO
+// holds but doesn't (yet) show there — a development pre-leasing on its own microsite
+// (Elkhorn Point), a building we manage, a sale offered alongside a lease — live in
+// crm_listings. Without them the bot told a caller asking about Elkhorn Point that it
+// "isn't among CRECO's current listings" (2026-10-10). Restricted listings stay out.
+export interface CrmListing {
+  name: string; address: string | null; city: string | null; state: string | null; zip: string | null; type: string | null; status: string;
+  asking_price: number | null; sq_ft: number | null; lot_size: string | null; zoning: string | null; highlights: string | null; description: string | null;
+}
+let crmCache: { at: number; unit: string; rows: CrmListing[] } | null = null;
+
+export async function fetchCrmListings(unit: string): Promise<CrmListing[]> {
+  if (crmCache && crmCache.unit === unit && Date.now() - crmCache.at < TTL_MS) return crmCache.rows;
+  try {
+    const { data, error } = await adminClient().from('crm_listings')
+      .select('name, address, city, state, zip, type, status, asking_price, sq_ft, lot_size, zoning, highlights, description')
+      .eq('business_unit', unit).in('status', ['active', 'pending']).eq('is_restricted', false)
+      .order('updated_at', { ascending: false }).limit(60);
+    if (error) { console.warn('[listing-knowledge] crm listings', error); return crmCache?.rows ?? []; }
+    crmCache = { at: Date.now(), unit, rows: (data ?? []) as CrmListing[] };
+    return crmCache.rows;
+  } catch (e) { console.warn('[listing-knowledge] crm listings', e); return crmCache?.rows ?? []; }
+}
+
+const STREET_ABBR: Record<string, string> = { street: 'st', drive: 'dr', road: 'rd', circle: 'cir', place: 'pl', avenue: 'ave', highway: 'hwy', parkway: 'pkwy', boulevard: 'blvd', lane: 'ln' };
+/** "2250 Chipley Circle" and "2250 Chipley Cir." compare equal. */
+export function addressKey(a: string | null | undefined): string {
+  return (a ?? '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean).map(w => STREET_ABBR[w] ?? w).join(' ');
+}
+
+/**
+ * crm_listings.asking_price holds either a sale price or a lease rate with no column
+ * saying which ($40, $7.50, $5,000…). Only an unmistakable sale price is stated; a
+ * rate is left for an agent to confirm rather than read out with a guessed basis.
+ */
+const isSalePrice = (n: number | null) => n != null && n >= 50_000;
+
+/** CRM rows not already on the website sheet. A sale row survives a lease-only web listing at the same address. */
+export function crmOnly(crm: CrmListing[], web: WebListing[]): CrmListing[] {
+  return crm.filter(c => {
+    const key = addressKey(c.address);
+    const sameAddress = key ? web.filter(w => addressKey(w.address) === key) : [];
+    const sameName = web.some(w => addressKey(w.title) === addressKey(c.name));
+    if (sameName) return false;
+    if (!sameAddress.length) return true;
+    return isSalePrice(c.asking_price) && !sameAddress.some(w => w.transaction_type === 'sale' || w.transaction_type === 'both');
+  });
+}
+
+export function describeCrm(c: CrmListing): string {
+  const bits: string[] = [];
+  if (c.sq_ft) bits.push(`${Number(c.sq_ft).toLocaleString('en-US')} SF`);
+  if (isSalePrice(c.asking_price)) bits.push(`asking ${money(Number(c.asking_price))}`);
+  const lot = (c.lot_size ?? '').trim();
+  if (lot) bits.push(/[a-z]/i.test(lot) ? `lot ${lot}` : Number(lot) > 0 && Number(lot) < 200 ? `${lot} acre lot` : '');
+  if (c.zoning) bits.push(`zoned ${c.zoning}`);
+  const where = [c.address, c.city, [c.state || 'TX', c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+  const flat = (s: string | null, max: number, sep = '; ') => { const t = (s ?? '').replace(/\s*\n+\s*/g, sep).replace(/\s+/g, ' ').trim(); return t.length > max ? t.slice(0, max) + '…' : t; };
+  const lines = [
+    `• ${c.name.trim()}${where && addressKey(where) !== addressKey(c.name) ? ` — ${where}` : ''}`,
+    `  ${c.type || 'Commercial property'}${bits.filter(Boolean).length ? `: ${bits.filter(Boolean).join('; ')}` : ''}${c.status === 'pending' ? ' — PENDING (under contract / in negotiation)' : ''}`,
+  ];
+  const hl = flat(c.highlights, 360);
+  if (hl) lines.push(`  Highlights: ${hl}`);
+  const desc = flat(c.description, 420, ' ');
+  if (desc) lines.push(`  Notes: ${desc}`);
+  return lines.join('\n');
+}
+
 /** The fact sheet that goes into the bot's system prompt. Empty string when nothing is configured. */
 export async function listingFactSheet(unit: string): Promise<{ text: string; count: number }> {
   if (unit === 'residential') {
@@ -161,9 +231,14 @@ export async function listingFactSheet(unit: string): Promise<{ text: string; co
       count: homes.length,
     };
   }
-  const listings = await fetchListings(unit);
-  if (!listings.length) return { text: '', count: 0 };
+  const [listings, crm] = await Promise.all([fetchListings(unit), fetchCrmListings(unit)]);
+  const extra = crmOnly(crm, listings);
+  if (!listings.length && !extra.length) return { text: '', count: 0 };
   const origin = SITE[unit]?.origin ?? '';
-  const text = `CURRENT LISTINGS ON OUR WEBSITE (${listings.length}). These are the only property facts you may state. Prices, sizes and features come from here verbatim; if a caller asks something not listed for a property (e.g. parking count, HVAC, availability date, lease terms, whether an offer is in), say an agent will confirm and take their details.\n\n${listings.map(l => describe(l, origin)).join('\n\n')}`;
-  return { text, count: listings.length };
+  const sections = [
+    `CURRENT LISTINGS (${listings.length + extra.length}). These are CRECO's own properties and the only property facts you may state. Prices, sizes and features come from here verbatim; if a caller asks something not listed for a property (e.g. parking count, HVAC, availability date, lease terms, whether an offer is in), say an agent will confirm and take their details.`,
+  ];
+  if (listings.length) sections.push(`ON OUR WEBSITE (${listings.length}):\n\n${listings.map(l => describe(l, origin)).join('\n\n')}`);
+  if (extra.length) sections.push(`ALSO CRECO PROPERTIES — from our CRM, not all on the website yet (${extra.length}):\n\n${extra.map(describeCrm).join('\n\n')}`);
+  return { text: sections.join('\n\n'), count: listings.length + extra.length };
 }

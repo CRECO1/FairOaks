@@ -5,7 +5,7 @@ import { createSubscription, deleteSubscription, ensureForwardingNumber, getAcco
 import { twilioConfigured, voiceOrigin } from '@/lib/twilio';
 import { loadSettings } from '@/lib/voicebot';
 import { toE164 } from '@/lib/phone';
-import { fetchListings, fetchOurHomes, listingSourceConfigured } from '@/lib/listing-knowledge';
+import { crmOnly, fetchCrmListings, fetchListings, fetchOurHomes, listingSourceConfigured } from '@/lib/listing-knowledge';
 
 export const maxDuration = 30;
 
@@ -23,13 +23,17 @@ export async function GET(req: NextRequest) {
   const settings = await loadSettings(adminClient(), unit);
   const origin = voiceOrigin();
   const webhookSecret = process.env.TALKROUTE_WEBHOOK_SECRET;
-  // What the bot can talk about: the live website listings for this unit.
-  const titles: string[] = unit === 'residential'
-    ? (await fetchOurHomes()).map(h => `${h.address}, ${h.city}`)
-    : listingSourceConfigured(unit) ? (await fetchListings(unit)).map(l => l.title) : [];
+  // What the bot can talk about: the live website listings for this unit, plus (commercial)
+  // the CRM's own listings that aren't on the website — the same set listingFactSheet uses.
+  let titles: string[];
+  if (unit === 'residential') titles = (await fetchOurHomes()).map(h => `${h.address}, ${h.city}`);
+  else {
+    const web = listingSourceConfigured(unit) ? await fetchListings(unit) : [];
+    titles = [...web.map(l => l.title), ...crmOnly(await fetchCrmListings(unit), web).map(c => c.name.trim())];
+  }
   return NextResponse.json({
     settings,
-    listings: { configured: listingSourceConfigured(unit), count: titles.length, titles: titles.slice(0, 12), mls_lookup: unit === 'residential' },
+    listings: { configured: listingSourceConfigured(unit) || titles.length > 0, count: titles.length, titles: titles.slice(0, 24), mls_lookup: unit === 'residential' },
     connection: {
       talkroute: talkrouteConfigured(),
       talkroute_webhook_secret: !!webhookSecret,
