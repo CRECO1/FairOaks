@@ -6,6 +6,8 @@ import { createClient } from '@supabase/supabase-js';
 import { resolveSignature, withSignature } from '@/lib/agent-signature';
 import { chicagoToday } from '@/lib/chicago-time';
 import { attachmentParam, encodeHeader, formatAddress, stripLineBreaks } from '@/lib/mime-header';
+import { emailRecordHtml, emailPlainText } from '@/lib/email-log-text';
+import { trackLinks, TRACK_BASE } from '@/lib/deal-email-links';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -107,23 +109,27 @@ interface Attachment {
 }
 
 function buildMimeEmail(headers: string[], htmlBody: string, attachments: Attachment[]): string {
+  // A plain-text twin next to the HTML (multipart/alternative): mail filters trust HTML-only mail less,
+  // and a text-only reader gets readable words instead of nothing.
+  const alt = `==alt_${crypto.randomUUID().replace(/-/g, '')}`;
+  const body = [`Content-Type: multipart/alternative; boundary="${alt}"`, '',
+    `--${alt}`, 'Content-Type: text/plain; charset=utf-8', '', emailPlainText(htmlBody),
+    `--${alt}`, 'Content-Type: text/html; charset=utf-8', '', htmlBody, `--${alt}--`];
+  const baseHeaders = headers.filter(h => !h.toLowerCase().startsWith('content-type:'));
   if (!attachments.length) {
-    return [...headers, '', htmlBody].join('\r\n');
+    return [...baseHeaders, ...body].join('\r\n');
   }
 
   const boundary = `==boundary_${crypto.randomUUID().replace(/-/g, '')}`;
 
   // Replace Content-Type header with multipart/mixed
-  const baseHeaders = headers.filter(h => !h.toLowerCase().startsWith('content-type:'));
   baseHeaders.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
 
   const parts: string[] = [
     ...baseHeaders,
     '',
     `--${boundary}`,
-    'Content-Type: text/html; charset=utf-8',
-    '',
-    htmlBody,
+    ...body,
   ];
 
   for (const att of attachments) {
@@ -247,10 +253,19 @@ export async function POST(req: NextRequest) {
     // Prefix subject with Re: if replying and not already prefixed.
     const finalSubject = inReplyTo && !subject.startsWith('Re:') ? `Re: ${subject}` : subject;
 
+    // The compose box appends the signature itself; Copilot and other API callers don't.
+    // withSignature() is a no-op when it's already there.
+    const sigDb = createClient(SUPABASE_URL, serviceRoleKey);
+    const outBody = withSignature(body, await resolveSignature(sigDb, { agentId: userId }));
+    // What the card keeps: the whole email as it went out (formatting, images, links, signature), so the deal /
+    // contact card can show exactly what the client got. Links keep their real addresses; no pixel.
+    const recordBody = emailRecordHtml(outBody);
+
     // Duplicate-send guard: if the IDENTICAL email (same recipient, subject and body) to
     // this contact/deal already went out in the last 10 minutes, don't send it again. Stops
     // the Copilot re-calling send_email and plain UI double-clicks from double-emailing.
     {
+      // Rows logged before 2026-10-28 kept a flattened plain-text body; newer ones keep the whole email.
       const incomingPlain = String(body).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000);
       const sinceIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
       const scope = dealId ? `deal_id=eq.${encodeURIComponent(dealId)}` : `client_id=eq.${encodeURIComponent(clientId as string)}`;
@@ -260,7 +275,7 @@ export async function POST(req: NextRequest) {
       );
       const recent = await recentRes.json().catch(() => []);
       if (Array.isArray(recent) && recent.some((e: { to_email?: string; subject?: string; body?: string }) =>
-        (e.to_email ?? '') === to && (e.subject ?? '') === finalSubject && (e.body ?? '') === incomingPlain)) {
+        (e.to_email ?? '') === to && (e.subject ?? '') === finalSubject && ((e.body ?? '') === incomingPlain || (e.body ?? '') === recordBody))) {
         return NextResponse.json({ error: 'This exact email was just sent to this recipient a moment ago — it was not sent again.', duplicate: true }, { status: 409 });
       }
     }
@@ -282,23 +297,18 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // The compose box appends the signature itself; Copilot and other API callers don't.
-    // withSignature() is a no-op when it's already there. Stored/guarded text stays `body`.
-    const sigDb = createClient(SUPABASE_URL, serviceRoleKey);
-    const outBody = withSignature(body, await resolveSignature(sigDb, { agentId: userId }));
-
     // The display name is the caller's own CRM profile name, never a body value (it could spoof anyone).
     const { data: prof } = await sigDb.from('crm_profiles').select('first_name, last_name').eq('id', userId).maybeSingle();
     const profileName = `${prof?.first_name ?? ''} ${prof?.last_name ?? ''}`.trim();
     const fromLine = formatAddress(profileName || (typeof agentName === 'string' ? agentName : ''), gmailEmail);
-    const plainBody = body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 4000);
     const emailDate = chicagoToday();
 
     // One Gmail send + one logged row. Each copy carries its OWN tracking id, so a copy
     // addressed to a single person makes an open attributable to that person.
     const sendCopy = async (opts: { toHeader: string; ccHeader?: string; bccHeader?: string; replyTo?: string; note?: string; tid: string }) => {
-      const pixel = `<img src="https://www.fairoaksrealtygroup.com/api/track/open?id=${opts.tid}" width="1" height="1" style="display:none" />`;
-      const html = `${opts.note ?? ''}${outBody}${pixel}`;
+      const pixel = `<img src="${TRACK_BASE}/api/track/open?id=${opts.tid}" width="1" height="1" style="display:none" />`;
+      // Links to our own sites go through the click tracker (lib/deal-email-links.ts); the pixel counts opens.
+      const html = `${opts.note ?? ''}${trackLinks(outBody, opts.tid, TRACK_BASE)}${pixel}`;
       const headerLines = [
         `From: ${fromLine}`,
         `To: ${opts.toHeader}`,
@@ -335,7 +345,7 @@ export async function POST(req: NextRequest) {
           from_email: gmailEmail,
           to_email: opts.toHeader,
           subject: finalSubject,
-          body: plainBody,
+          body: opts.note ? emailRecordHtml(`${opts.note}${outBody}`) : recordBody, // the email as sent (lib/email-log-text.ts)
           email_date: emailDate,
           gmail_message_id: sendData.id,
           tracking_id: opts.tid,

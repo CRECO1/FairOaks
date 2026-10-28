@@ -737,3 +737,12 @@
   outline: 2px solid #C9A962;
   outline-offset: 3px;
 }
+
+/* CRM-sent email shown whole on deal / contact cards (2026-10-28): a white "paper" so the email reads as the
+   client got it (its own inline colors) in light and dark CRM themes; images and the signature stay inside the card.
+   The quoted history under a reply is already in the thread above it, so it stays folded like Gmail's "…". */
+.crm-sent-email { background: #fff; color: #1c2421; border: 1px solid var(--k-e5e7eb, #e5e7eb); border-radius: 8px; padding: 12px 14px; font-size: 14px; line-height: 1.6; max-width: 680px; overflow-x: auto; word-break: break-word; }
+.crm-sent-email img { max-width: 100%; height: auto; }
+.crm-sent-email p { margin: 0 0 12px; }
+.crm-sent-email a { color: #1d4ed8; text-decoration: underline; }
+.crm-sent-email .gmail_quote { display: none; }

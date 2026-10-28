@@ -6,6 +6,7 @@ import { Session } from '@supabase/supabase-js';
 import { businessMinutesBetween, fmtMins, stlTone, STL_COLORS, STL_LATE_MIN, waitingLabel, isOpenNow, pickedUpHint, bestHours, hourLabel, isConnectNote } from '@/lib/speed-to-lead';
 import { createClient as createBrowserClient } from '@/lib/supabase/client';
 import { sanitizeHtml } from '@/lib/sanitize';
+import { isHtmlBody } from '@/lib/email-log-text';
 import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
 import ComposeDock, { type ComposeRequest } from './ComposeDock';
 import SentSection from './SentSection';
@@ -104,7 +105,7 @@ interface ActionPlan { id: string; created_by: string; name: string; description
 interface ActionPlanStep { id?: string; plan_id?: string; step_order: number; type: 'email' | 'sms' | 'task' | 'note'; delay_days: number; subject?: string; body: string; }
 interface ActionPlanEnrollment { id: string; plan_id: string; client_id: string; current_step: number; next_step_at: string | null; active: boolean; started_at: string; client?: Client; }
 interface Deal { id: string; client_id?: string; tagged_contact_ids?: string[]; tags?: string[]; client: string; client_email: string; client_phone: string; type: string; property: string; value: number; earned_commission?: number | null; agent_id: string; assigned_agent_ids: string[]; stage: string; notes: string; lost_reason?: string; listing_id?: string | null; representation_side?: string | null; is_restricted?: boolean; created_at: string; last_touch: string; emails?: DealEmail[]; }
-interface DealEmail { id: string; deal_id: string | null; client_id?: string | null; direction: 'sent' | 'received'; from_email: string; to_email: string; subject: string; body: string; email_date: string; tracking_id?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number; tracked?: boolean; gmail_thread_id?: string | null; gmail_message_id?: string | null; rfc_message_id?: string | null; cc_emails?: string | null; }
+interface DealEmail { id: string; deal_id: string | null; client_id?: string | null; direction: 'sent' | 'received'; from_email: string; to_email: string; subject: string; body: string; email_date: string; tracking_id?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number; tracked?: boolean; click_count?: number; last_clicked_at?: string | null; clicks?: { at: string; link: string; human: boolean }[]; gmail_thread_id?: string | null; gmail_message_id?: string | null; rfc_message_id?: string | null; cc_emails?: string | null; }
 interface DealDoc { id: string; deal_id: string; name: string; storage_path: string; file_size: number; file_type: string; uploaded_by: string; created_at: string; url?: string; }
 interface CalendarEvent { id: string; title: string; description: string | null; location: string | null; start: string | null; end: string | null; allDay: boolean; attendees: { email: string; name: string | null; self: boolean }[]; htmlLink: string | null; status: string; }
 interface CRMActivity { id: string; client_id: string; agent_id: string; type: 'call' | 'email' | 'meeting' | 'note' | 'deal_update'; note: string; created_at: string; }
@@ -145,6 +146,15 @@ const openTail = (e: DealEmail) => {
   const at = e.last_opened_at ?? e.opened_at;
   return `${n > 1 ? ` ${n}×` : ''}${at ? ` · ${openWhen(at)}` : ''}`;
 };
+// "🖱 Clicked crecotx.com/listings/x 2× · Tue, Oct 28, 2:20 PM" — a person (not a mail scanner) clicked a link (/api/track/click).
+const clickBadge = (e: DealEmail) => {
+  const n = e.click_count ?? 0;
+  const last = [...(e.clicks ?? [])].reverse().find(c => c.human);
+  return `🖱 Clicked${last ? ` ${last.link}` : ''}${n > 1 ? ` ${n}×` : ''}${e.last_clicked_at ? ` · ${openWhen(e.last_clicked_at)}` : ''}`;
+};
+// A CRM-sent email shown whole on a card: sanitized, and its links open in a new tab instead of leaving the CRM.
+const sentEmailHtml = (body: string | null | undefined) =>
+  sanitizeHtml(body ?? '').replace(/<a /gi, '<a target="_blank" rel="noopener noreferrer" ');
 
 const LEAD_SOURCES = ['Zillow', 'Realtor.com', 'Crexi', 'Referral', 'Website', 'Social Media', 'Open House', 'Sign Call', 'Cold Call', 'Direct Mail', 'Other'];
 const STAGES = ['Prospect', 'Active', 'LOI', 'In Contract', 'Closed', 'Lost'];
@@ -472,6 +482,7 @@ function ThreadMessage({ e, defaultOpen, striped, last, isMobile, onReply }: { e
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
               {e.direction === 'sent' && e.opened_at && (() => { const group = parseAddressList(e.to_email).length + parseAddressList(e.cc_emails).length > 1; return <span title={group ? 'Several people are on this email, so an open can’t be tied to one of them.' : undefined} style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-d1fae5)', color: 'var(--k-065f46)', fontWeight: 600 }}>{group ? `👁 Opened by someone on this email${openTail(e)}` : `👁 Opened${openTail(e)}`}</span>; })()}
+              {e.direction === 'sent' && (e.click_count ?? 0) > 0 && <span title="A person clicked a link in this email (mail-scanner clicks are left out)" style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-fef3c7)', color: 'var(--k-92400e)', fontWeight: 700 }}>{clickBadge(e)}</span>}
               {e.direction === 'sent' && !e.opened_at && e.tracked && <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)' }}>Not opened</span>}
               <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>{e.email_date}</span>
               {onReply && <span role="button" tabIndex={0} aria-label="Reply to this message" title="Reply to this message" onClick={onReply} onKeyDown={ev => { if (ev.key === 'Enter') onReply(); }}
@@ -481,7 +492,10 @@ function ThreadMessage({ e, defaultOpen, striped, last, isMobile, onReply }: { e
           <EmailRecipients to={e.to_email} cc={e.cc_emails} />
         </div>
       </div>
-      {bodyText.trim() && (
+      {e.direction === 'sent' && isHtmlBody(e.body) ? (
+        // Email the CRM sent is kept whole: show it as the client got it (formatting, images, links, signature).
+        <div className="crm-sent-email" style={{ marginLeft: isMobile ? 0 : 42, marginTop: 4 }} dangerouslySetInnerHTML={{ __html: sentEmailHtml(e.body) }} />
+      ) : bodyText.trim() && (
         <div style={{ fontSize: 14, color: 'var(--k-374151)', lineHeight: 1.65, paddingLeft: 42, marginTop: 4 }}>
           {bodyText.split('\n').map((line, i) => (
             <p key={i} style={{ margin: 0, marginBottom: line.trim() ? 6 : 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><Linkified text={line || ' '} /></p>
@@ -11538,6 +11552,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         {stat('Sent', String(tracked.length))}
                         {stat('Opened', `${opened.length} · ${Math.round((opened.length / tracked.length) * 100)}%`, opened.length ? 'var(--k-065f46)' : undefined)}
                         {stat('Total opens', String(opens))}
+                        {stat('Clicked', String(tracked.filter(e => (e.click_count ?? 0) > 0).length), tracked.some(e => (e.click_count ?? 0) > 0) ? 'var(--k-b45309)' : undefined)}
                         {stat('Last opened', last ? openWhen(last) : '—')}
                       </div>
                     );

@@ -12,6 +12,7 @@ type SentRow = {
   id: string; deal_id: string | null; client_id: string | null; from_email: string; to_email: string;
   cc_emails: string | null; subject: string; body: string | null; created_at: string;
   opened_at: string | null; last_opened_at: string | null; open_count: number | null;
+  click_count?: number | null; last_clicked_at?: string | null; // supabase/deal-email-clicks.sql
 };
 
 const CT: Intl.DateTimeFormatOptions = { timeZone: 'America/Chicago' };
@@ -29,8 +30,8 @@ const firstAddr = (raw: string | null | undefined) => {
   const m = first.match(/^"?(.*?)"?\s*<([^>]+)>$/);
   return m ? { name: m[1].trim(), email: m[2].trim() } : { name: '', email: first };
 };
-// Logged bodies are plain text but can still carry entities (&nbsp; from the editor).
-const snippet = (body: string) => body.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').slice(0, 120);
+// Logged bodies are plain text (before 2026-10-28) or the whole email as sent; either can carry entities.
+const snippet = (body: string) => body.split(/<div[^>]*class="gmail_signature"/i)[0].replace(/<img[^>]*>/gi, '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').slice(0, 120);
 const opens = (r: SentRow) => r.open_count ?? (r.opened_at ? 1 : 0);
 const initials = (s: string) => s.replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('') || '✉';
 
@@ -47,20 +48,28 @@ type Props = {
 export default function SentSection(p: Props) {
   const [scope, setScope] = useState<'mine' | 'team'>('mine');
   const [sent, setSent] = useState<SentRow[] | null>(null);
-  const [filter, setFilter] = useState<'all' | 'opened' | 'unopened' | 'hot'>('all');
+  const [filter, setFilter] = useState<'all' | 'opened' | 'unopened' | 'hot' | 'clicked'>('all');
   const [sort, setSort] = useState<'sent' | 'opened' | 'opens'>('sent');
   const [q, setQ] = useState('');
   const addrKey = p.myAddresses.map(a => a.toLowerCase()).filter(Boolean).sort().join(',');
   useEffect(() => {
     let live = true;
     setSent(null);
-    let query = supabase.from('crm_deal_emails')
-      .select('id,deal_id,client_id,from_email,to_email,cc_emails,subject,body,created_at,opened_at,last_opened_at,open_count')
-      .eq('direction', 'sent').eq('tracked', true)
-      .order('created_at', { ascending: false }).limit(300);
     const addrs = addrKey.split(',').filter(Boolean);
-    if (scope === 'mine' && addrs.length) query = query.or(addrs.map(a => `from_email.ilike.${a}`).join(','));
-    query.then(({ data }) => { if (live) setSent((data ?? []) as SentRow[]); });
+    const load = (cols: string) => {
+      let query = supabase.from('crm_deal_emails').select(cols)
+        .eq('direction', 'sent').eq('tracked', true)
+        .order('created_at', { ascending: false }).limit(300);
+      if (scope === 'mine' && addrs.length) query = query.or(addrs.map(a => `from_email.ilike.${a}`).join(','));
+      return query;
+    };
+    const base = 'id,deal_id,client_id,from_email,to_email,cc_emails,subject,body,created_at,opened_at,last_opened_at,open_count';
+    (async () => {
+      // Click columns come from supabase/deal-email-clicks.sql; without them, load the page as before.
+      let { data, error } = await load(`${base},click_count,last_clicked_at`);
+      if (error) ({ data } = await load(base));
+      if (live) setSent((data ?? []) as unknown as SentRow[]);
+    })();
     return () => { live = false; };
   }, [scope, addrKey]);
 
@@ -69,6 +78,7 @@ export default function SentSection(p: Props) {
     if (filter === 'opened') rows = rows.filter(r => r.opened_at);
     if (filter === 'unopened') rows = rows.filter(r => !r.opened_at);
     if (filter === 'hot') rows = rows.filter(r => opens(r) >= 3);
+    if (filter === 'clicked') rows = rows.filter(r => (r.click_count ?? 0) > 0);
     const needle = q.trim().toLowerCase();
     if (needle) rows = rows.filter(r => `${r.to_email} ${r.cc_emails ?? ''} ${r.subject} ${p.nameFor(firstAddr(r.to_email).email) ?? ''}`.toLowerCase().includes(needle));
     if (sort === 'opened') rows = [...rows].sort((a, b) => (b.last_opened_at ?? b.opened_at ?? '').localeCompare(a.last_opened_at ?? a.opened_at ?? ''));
@@ -84,6 +94,7 @@ export default function SentSection(p: Props) {
       pct: rows.length ? Math.round((opened / rows.length) * 100) : 0,
       total: rows.reduce((t, r) => t + opens(r), 0),
       hot: rows.filter(r => opens(r) >= 3).length,
+      clicked: rows.filter(r => (r.click_count ?? 0) > 0).length,
     };
   }, [sent]);
 
@@ -131,10 +142,11 @@ export default function SentSection(p: Props) {
         {stat('Opened', sent ? `${stats.opened} · ${stats.pct}%` : '—', stats.opened ? 'var(--k-065f46)' : undefined)}
         {stat('Total opens', sent ? String(stats.total) : '—')}
         {stat('Opened 3+ times', sent ? String(stats.hot) : '—', stats.hot ? 'var(--k-b45309)' : undefined)}
+        {stat('Clicked', sent ? String(stats.clicked) : '—', stats.clicked ? 'var(--k-b45309)' : undefined)}
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
         <div className="crm-tabs-scroll" style={{ display: 'flex', gap: 6, overflowX: 'auto', maxWidth: '100%' }}>
-          {([['all', 'All'], ['opened', 'Opened'], ['unopened', 'Not opened'], ['hot', '🔥 3+ opens']] as const).map(([v, l]) => (
+          {([['all', 'All'], ['opened', 'Opened'], ['unopened', 'Not opened'], ['hot', '🔥 3+ opens'], ['clicked', '🖱 Clicked']] as const).map(([v, l]) => (
             <button key={v} onClick={() => setFilter(v)} style={chip(filter === v)}>{l}</button>
           ))}
         </div>
@@ -186,6 +198,11 @@ export default function SentSection(p: Props) {
                       </span>
                     ) : (
                       <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)' }}>Not opened</span>
+                    )}
+                    {(r.click_count ?? 0) > 0 && (
+                      <span title="A person clicked a link (mail-scanner clicks left out)" style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, fontWeight: 700, background: 'var(--k-fef3c7)', color: 'var(--k-92400e)' }}>
+                        🖱 Clicked{(r.click_count ?? 0) > 1 ? ` ${r.click_count}×` : ''}{r.last_clicked_at ? ` · ${whenLong(r.last_clicked_at)}` : ''}
+                      </span>
                     )}
                     {context(r.deal_id, r.client_id)}
                     {scope === 'team' && <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>from {r.from_email}</span>}
