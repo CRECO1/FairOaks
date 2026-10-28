@@ -11,6 +11,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabase-admin';
 import { decryptToken, encryptToken } from '@/lib/token-crypto';
 import { chicagoToday } from '@/lib/chicago-time';
+import { isAutoReply } from '@/lib/gmail-parse';
+import { replyTask } from '@/lib/email-reply-task';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -137,6 +139,7 @@ export async function GET(req: NextRequest) {
           const { data: sib } = await db.from('crm_deal_emails').select('deal_id').eq('gmail_thread_id', threadId).not('deal_id', 'is', null).limit(1);
           dealId = (sib?.[0]?.deal_id as string | undefined) ?? null;
         }
+        const replyBody = cleanBody(extractBody(msg.payload)).slice(0, 4000);
         const { error: insErr } = await db.from('crm_deal_emails').insert({
           gmail_message_id: id,
           client_id: contact.id,
@@ -146,7 +149,7 @@ export async function GET(req: NextRequest) {
           to_email: hdr(msg, 'To'),
           ...(hdr(msg, 'Cc').trim() ? { cc_emails: hdr(msg, 'Cc').trim() } : {}),
           subject,
-          body: cleanBody(extractBody(msg.payload)).slice(0, 4000),
+          body: replyBody,
           email_date: chicagoToday(dateStr ? new Date(dateStr) : new Date()),
           gmail_thread_id: threadId,
           rfc_message_id: rfc,
@@ -162,6 +165,9 @@ export async function GET(req: NextRequest) {
           recipient_id: rid, sender_id: null, type: 'email_reply',
           message: `✉ ${name} replied: ${subject.slice(0, 90)}`, entity_type: 'contact', entity_id: contact.id,
         })));
+
+        // An answer to email the CRM sent: an urgent "answer today" task for the sender (not for auto-replies).
+        await replyTask(db, { threadId, from: hdr(msg, 'From'), body: replyBody, when: dateStr ? new Date(dateStr) : new Date(), auto: isAutoReply(msg.payload?.headers ?? [], subject) });
 
         // They answered: settle the "remind me if no reply" tasks created before this message.
         const sentMs = Number(msg.internalDate) || Date.now();

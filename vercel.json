@@ -36,6 +36,10 @@
       "schedule": "*/10 * * * *"
     },
     {
+      "path": "/api/cron/deal-replies",
+      "schedule": "5,15,25,35,45,55 * * * *"
+    },
+    {
       "path": "/api/cron/social-publish",
       "schedule": "*/5 * * * *"
     },
