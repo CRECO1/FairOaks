@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { sanitizeHtml } from '@/lib/sanitize';
+import { saveServerDraft, deleteServerDraft, loadServerDraft, type DraftMeta } from '@/lib/email-drafts';
 
 // One composer for every "write an email" surface (deal Emails tab, contact card, inline thread
 // reply, and the docked global Compose window). State and sending stay with the caller — this is
@@ -32,7 +33,7 @@ const loadMine = (): Tpl[] => { try { const v = JSON.parse(localStorage.getItem(
 const saveMine = (t: Tpl[]) => { try { localStorage.setItem(TPL_KEY, JSON.stringify(t)); } catch { /* private window — templates just won't persist */ } };
 const esc = (x: string) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-// ── drafts (per browser) ─────────────────────────────────────────────────────
+// ── drafts: instant per-browser copy here; mirrored to crm_email_drafts (lib/email-drafts) for the Email page ──
 type Draft = { subject: string; moreTo: string; cc: string; bcc: string; bodyHtml: string; t: number };
 const DRAFT_PREFIX = 'crm_email_draft_v1:';
 const readDraft = (key: string): Draft | null => { try { const v = JSON.parse(localStorage.getItem(DRAFT_PREFIX + key) || 'null'); return v && typeof v === 'object' ? v : null; } catch { return null; } };
@@ -150,6 +151,8 @@ export type EmailComposerProps = {
   suggest?: (q: string) => Suggestion[];
   nameFor?: (email: string) => string | undefined;
   draftKey?: string;
+  // Where this composer lives, so the Email page's Drafts list can bring the agent back to it.
+  draftMeta?: DraftMeta;
   notify?: (msg: string) => void;
   bodyRef: React.RefObject<HTMLDivElement | null>;
   attachments: File[]; setAttachments: React.Dispatch<React.SetStateAction<File[]>>;
@@ -198,6 +201,9 @@ export default function EmailComposer(p: EmailComposerProps) {
   const mirror = useRef({ html: '', text: '' });
   const syncMirror = () => { const el = p.bodyRef.current; if (el) mirror.current = { html: el.innerHTML.trim(), text: (el.innerText ?? '').trim() }; };
   const firing = useRef(false); // a send is in flight: don't re-save the text that is on its way out
+  const onServer = useRef(false); // this key has a server copy (so an emptied/sent composer deletes it)
+  const lastServer = useRef(''); // what we last mirrored, so the unmount save doesn't rewrite an unchanged draft
+  const typed = useRef(false); // the agent has touched the body since it opened (a late server copy must not overwrite it)
   const saveNow = () => {
     if (!p.draftKey || firing.current) return;
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
@@ -207,8 +213,14 @@ export default function EmailComposer(p: EmailComposerProps) {
     const l = lastRef.current;
     // Only a draft with body text is worth keeping — and it stops a just-sent email leaving a subject-only ghost behind.
     const empty = !text;
-    if (empty) { writeDraft(p.draftKey, null); setDraftNote(''); return; }
+    if (empty) { writeDraft(p.draftKey, null); setDraftNote(''); if (onServer.current) { onServer.current = false; void deleteServerDraft(p.draftKey); } return; }
     writeDraft(p.draftKey, { subject: l.subject, moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, t: Date.now() });
+    const sent = { subject: l.subject, moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html };
+    if (JSON.stringify(sent) !== lastServer.current) {
+      lastServer.current = JSON.stringify(sent);
+      onServer.current = true;
+      void saveServerDraft(p.draftKey, p.draftMeta, { ...sent, text });
+    }
     setDraftNote('Draft saved');
   };
   const scheduleSave = () => {
@@ -216,7 +228,16 @@ export default function EmailComposer(p: EmailComposerProps) {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(saveNow, 1200);
   };
-  const clearDraft = () => { mirror.current = { html: '', text: '' }; if (p.draftKey) { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; } writeDraft(p.draftKey, null); } setDraftNote(''); };
+  const clearDraft = () => {
+    mirror.current = { html: '', text: '' };
+    if (p.draftKey) {
+      if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+      writeDraft(p.draftKey, null);
+      onServer.current = false; lastServer.current = '';
+      void deleteServerDraft(p.draftKey);
+    }
+    setDraftNote('');
+  };
   useEffect(() => {
     if (!p.draftKey) return;
     const d = readDraft(p.draftKey);
@@ -229,8 +250,28 @@ export default function EmailComposer(p: EmailComposerProps) {
       if (!p.cc.trim() && d.cc) { p.setCc(d.cc); setShowCc(true); }
       if (!bcc.trim() && d.bcc && p.setBcc) { p.setBcc(d.bcc); setShowBcc(true); }
       setDraftNote('Draft restored');
+      onServer.current = true;
     }
-    return () => { saveNow(); };
+    // A draft started on another device (or opened from the Email page) is only on the server. Take it when it
+    // is newer than what this browser had and the agent hasn't started typing in the meantime.
+    let live = true;
+    const key = p.draftKey;
+    void loadServerDraft(key).then(sd => {
+      if (!live || !sd) return;
+      onServer.current = true;
+      const el = p.bodyRef.current;
+      if (!el || typed.current || !sd.body_html) return;
+      if (d && d.t >= new Date(sd.updated_at).getTime() - 1000) return;
+      el.innerHTML = sanitizeHtml(sd.body_html); syncMirror();
+      if (!p.subjectReadOnly && sd.subject) p.setSubject(sd.subject);
+      if (sd.more_to && !p.moreTo.trim()) p.setMoreTo(sd.more_to);
+      if (sd.cc && !p.cc.trim()) { p.setCc(sd.cc); setShowCc(true); }
+      if (sd.bcc && !bcc.trim() && p.setBcc) { p.setBcc(sd.bcc); setShowBcc(true); }
+      lastServer.current = JSON.stringify({ subject: sd.subject ?? '', moreTo: sd.more_to ?? '', cc: sd.cc ?? '', bcc: sd.bcc ?? '', bodyHtml: sd.body_html });
+      writeDraft(key, { subject: sd.subject ?? '', moreTo: sd.more_to ?? '', cc: sd.cc ?? '', bcc: sd.bcc ?? '', bodyHtml: sd.body_html, t: Date.now() });
+      setDraftNote('Draft restored');
+    });
+    return () => { live = false; saveNow(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [p.subject, p.moreTo, p.cc, bcc]);
@@ -294,6 +335,7 @@ export default function EmailComposer(p: EmailComposerProps) {
     if (!(body.innerText ?? '').trim()) body.innerHTML = html;
     else document.execCommand('insertHTML', false, '<br><br>' + html);
     setShowTpl(false);
+    typed.current = true;
     syncMirror();
     scheduleSave();
   };
@@ -477,7 +519,7 @@ export default function EmailComposer(p: EmailComposerProps) {
           aria-multiline="true"
           aria-label="Email body"
           data-placeholder="Write your message…"
-          onInput={() => { syncMirror(); scheduleSave(); }}
+          onInput={() => { typed.current = true; syncMirror(); scheduleSave(); }}
           onPaste={e => {
             // Pasted screenshots / files become attachments instead of vanishing.
             const files = Array.from(e.clipboardData?.files ?? []);

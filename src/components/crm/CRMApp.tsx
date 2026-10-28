@@ -8,6 +8,8 @@ import { createClient as createBrowserClient } from '@/lib/supabase/client';
 import { sanitizeHtml } from '@/lib/sanitize';
 import EmailComposer, { type Suggestion } from './EmailComposer';
 import ComposeDock, { type ComposeRequest } from './ComposeDock';
+import EmailCenter, { useDraftCount } from './EmailCenter';
+import type { ServerDraft } from '@/lib/email-drafts';
 import dynamic from 'next/dynamic';
 import DealMeetings from '@/components/crm/DealMeetings';
 import ContactComms from '@/components/crm/ContactComms';
@@ -101,7 +103,7 @@ interface ActionPlan { id: string; created_by: string; name: string; description
 interface ActionPlanStep { id?: string; plan_id?: string; step_order: number; type: 'email' | 'sms' | 'task' | 'note'; delay_days: number; subject?: string; body: string; }
 interface ActionPlanEnrollment { id: string; plan_id: string; client_id: string; current_step: number; next_step_at: string | null; active: boolean; started_at: string; client?: Client; }
 interface Deal { id: string; client_id?: string; tagged_contact_ids?: string[]; tags?: string[]; client: string; client_email: string; client_phone: string; type: string; property: string; value: number; earned_commission?: number | null; agent_id: string; assigned_agent_ids: string[]; stage: string; notes: string; lost_reason?: string; listing_id?: string | null; representation_side?: string | null; is_restricted?: boolean; created_at: string; last_touch: string; emails?: DealEmail[]; }
-interface DealEmail { id: string; deal_id: string | null; client_id?: string | null; direction: 'sent' | 'received'; from_email: string; to_email: string; subject: string; body: string; email_date: string; tracking_id?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number; gmail_thread_id?: string | null; rfc_message_id?: string | null; cc_emails?: string | null; }
+interface DealEmail { id: string; deal_id: string | null; client_id?: string | null; direction: 'sent' | 'received'; from_email: string; to_email: string; subject: string; body: string; email_date: string; tracking_id?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number; tracked?: boolean; gmail_thread_id?: string | null; rfc_message_id?: string | null; cc_emails?: string | null; }
 interface DealDoc { id: string; deal_id: string; name: string; storage_path: string; file_size: number; file_type: string; uploaded_by: string; created_at: string; url?: string; }
 interface CalendarEvent { id: string; title: string; description: string | null; location: string | null; start: string | null; end: string | null; allDay: boolean; attendees: { email: string; name: string | null; self: boolean }[]; htmlLink: string | null; status: string; }
 interface CRMActivity { id: string; client_id: string; agent_id: string; type: 'call' | 'email' | 'meeting' | 'note' | 'deal_update'; note: string; created_at: string; }
@@ -782,10 +784,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
-  const VALID_PAGES = ['dashboard', 'deals', 'contacts', 'agents', 'calendar', 'invite', 'campaigns', 'action-plans', 'tasks', 'commissions', 'social', 'properties', 'transaction-docs', 'esign', 'calls', 'activity', 'lead-attribution', 'plaza-site'] as const;
+  const VALID_PAGES = ['dashboard', 'deals', 'contacts', 'agents', 'calendar', 'invite', 'campaigns', 'action-plans', 'tasks', 'commissions', 'social', 'properties', 'transaction-docs', 'esign', 'calls', 'activity', 'lead-attribution', 'plaza-site', 'email'] as const;
   // The sidebar says "Marketing" but the page is called 'campaigns', so a
   // #marketing link silently left you wherever you already were.
-  const PAGE_ALIASES: Record<string, string> = { marketing: 'campaigns', 'e-sign': 'esign', docs: 'transaction-docs', listings: 'properties', 'calling-log': 'calls', calling: 'calls', phone: 'calls' };
+  const PAGE_ALIASES: Record<string, string> = { drafts: 'email', inbox: 'email', sent: 'email', marketing: 'campaigns', 'e-sign': 'esign', docs: 'transaction-docs', listings: 'properties', 'calling-log': 'calls', calling: 'calls', phone: 'calls' };
   type PageType = typeof VALID_PAGES[number];
   const [page, setPage] = useState<PageType>(() => {
     if (typeof window === 'undefined') return 'dashboard';
@@ -1008,6 +1010,9 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [expandedThreads, setExpandedThreads] = useState<Set<string>>(new Set());
   const [expandedContactThreads, setExpandedContactThreads] = useState<Set<string>>(new Set());
   const [replyingToThreadKey, setReplyingToThreadKey] = useState<string | null>(null);
+  // Email page → open a thread-reply draft on a contact card: waits for that contact's emails to load.
+  const [pendingThreadReply, setPendingThreadReply] = useState<{ clientId: string; threadKey: string; at: number } | null>(null);
+  const draftCount = useDraftCount(!!session);
   const [composeAttachments, setComposeAttachments] = useState<File[]>([]);
   const composeBodyRef = useRef<HTMLDivElement>(null);
   const contactComposeBodyRef = useRef<HTMLDivElement>(null);
@@ -1059,6 +1064,50 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     if (!gmailConnected && !gmailChecked) { showToast('Still connecting to Gmail — try again in a second.'); return; }
     if (!gmailConnected) { showToast('Connect your Google account first (bottom of the sidebar → Connect Google Account), then you can email from here.'); return; }
     setComposeReq({ nonce: Date.now(), ...opts });
+  }
+
+  // Email page → Drafts → Open: put the agent back in the composer the draft came from. Its draftKey has to come
+  // out the same, so EmailComposer restores the draft (from this browser, or the server copy from another device).
+  async function resumeDraft(d: ServerDraft) {
+    if (d.kind === 'dock') { openCompose({ to: d.open_to ?? undefined, subject: d.open_subject ?? undefined }); return; }
+    if (!gmailConnected) { openCompose(); return; } // explains how to connect
+    // A reply needs the message it answers (threading headers + the composer's reply-all recipients).
+    let thread: DealEmail[] = [];
+    if (d.thread_id && d.kind !== 'contact-reply') {
+      const { data } = await supabase.from('crm_deal_emails').select('*').eq('gmail_thread_id', d.thread_id).order('email_date', { ascending: false }).order('created_at', { ascending: false });
+      thread = (data ?? []) as DealEmail[];
+      if (!thread.length) { showToast('The email this draft replies to is no longer in the CRM'); return; }
+    }
+    if (d.kind === 'deal') {
+      const deal = deals.find(x => x.id === d.deal_id);
+      if (!deal) { showToast('That deal is not in this workspace. Switch workspaces to open it.'); return; }
+      openDeal(deal);
+      setTimeout(() => {
+        setDealTab('emails');
+        setReplyToEmail(thread[0] ?? null);
+        setComposeSubject(''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+        setComposeIndividual(false); setComposeAttachments([]);
+        clearComposeBody();
+        setShowCompose(true);
+        setTimeout(() => document.getElementById('deal-compose')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 250);
+      }, 0);
+      return;
+    }
+    let client = clients.find(x => x.id === d.client_id) ?? null;
+    if (!client && d.client_id) client = ((await supabase.from('crm_clients').select('*').eq('id', d.client_id).maybeSingle()).data as Client | null) ?? null;
+    if (!client) { showToast('That contact is not in this workspace'); return; }
+    setActiveClient(client);
+    if (d.kind === 'contact-reply' && d.thread_id) { setPendingThreadReply({ clientId: client.id, threadKey: d.thread_id, at: Date.now() }); return; }
+    // After the card's own open effect has reset its composers.
+    setTimeout(() => {
+      setReplyToContactEmail(thread.find(e => e.direction === 'received') ?? thread[0] ?? null);
+      setComposeSubject(''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+      setComposeIndividual(false); setComposeAttachments([]);
+      setReplyingToThreadKey(null);
+      clearContactComposeBody();
+      setShowContactCompose(true);
+      setTimeout(() => document.getElementById('contact-email-thread')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+    }, 60);
   }
 
   // ANY email address in the CRM (Property DB brokers, Listings, Tasks, campaign lists, contact cards…) opens the
@@ -1471,6 +1520,28 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       setClientCardTasks([]);
     }
   }, [activeClient?.id]); // eslint-disable-line
+
+  // A thread-reply draft opened from the Email page: once the contact's emails are in, expand that thread and
+  // open its inline reply (same draftKey, so the draft restores). Gives up quietly if the thread never shows.
+  useEffect(() => {
+    const pr = pendingThreadReply;
+    if (!pr) return;
+    if (activeClient?.id !== pr.clientId || Date.now() - pr.at > 10_000) { if (Date.now() - pr.at > 10_000) setPendingThreadReply(null); return; }
+    const threadEmails = contactEmails.filter(e => (e.gmail_thread_id ?? `solo_${e.id}`) === pr.threadKey);
+    if (!threadEmails.length || contactEmailsLoading) return;
+    setPendingThreadReply(null);
+    const lastEmail = [...threadEmails].sort((a, b) => a.email_date.localeCompare(b.email_date)).slice(-1)[0];
+    const replyTo = lastEmail.direction === 'received' ? lastEmail : (threadEmails.find(e => e.direction === 'received') ?? lastEmail);
+    setExpandedContactThreads(prev => new Set([...prev, pr.threadKey]));
+    setReplyToContactEmail(replyTo);
+    setComposeSubject(lastEmail.subject?.startsWith('Re:') ? lastEmail.subject : `Re: ${lastEmail.subject}`);
+    setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+    setComposeIndividual(false); setComposeAttachments([]);
+    clearContactComposeBody();
+    setShowContactCompose(false);
+    setReplyingToThreadKey(pr.threadKey);
+    setTimeout(() => document.getElementById('contact-email-thread')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+  }, [pendingThreadReply, contactEmails, contactEmailsLoading, activeClient?.id]); // eslint-disable-line
 
   // Reset to rich mode whenever builder opens
   useEffect(() => {
@@ -4969,7 +5040,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
   const pageLabel: Record<typeof page, string> = {
     dashboard: 'Dashboard', deals: filter || 'Deal Flow', contacts: 'Contacts',
-    'lead-attribution': 'Lead Attribution', 'plaza-site': 'Plaza Site',
+    'lead-attribution': 'Lead Attribution', 'plaza-site': 'Plaza Site', email: 'Email',
     agents: 'Team', calendar: 'Calendar', invite: 'Invite', campaigns: 'Campaigns', 'action-plans': 'Action Plans', tasks: 'Tasks', commissions: 'Commissions', social: 'Social Media', properties: 'Properties', 'transaction-docs': 'Transaction Docs', esign: 'E-Sign', calls: 'Calling Log', activity: 'Activity Log',
   };
 
@@ -5297,6 +5368,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         </div>
         <div style={{ padding: '14px 12px 4px' }}>
           <div style={{ fontSize: 12.5, letterSpacing: 1.5, textTransform: 'uppercase', color: 'rgba(255,255,255,.55)', padding: '0 8px', marginBottom: 6 }}>Tools</div>
+          <button className={`crm-nav${page === 'email' ? ' active' : ''}`} onClick={() => setPage('email')}><Ico n="mail" />Email {draftCount > 0 && <span title={`${draftCount} draft${draftCount === 1 ? '' : 's'}`} style={{ marginLeft: 'auto', background: 'rgba(255,255,255,.12)', color: 'rgba(255,255,255,.8)', fontSize: 11, fontWeight: 700, padding: '1px 6px', borderRadius: 10 }}>{draftCount} draft{draftCount === 1 ? '' : 's'}</span>}</button>
           <button className={`crm-nav${page === 'calendar' ? ' active' : ''}`} onClick={() => { setPage('calendar'); loadCalendarEvents(calendarFilter === 'week' ? 7 : calendarFilter === 'month' ? 30 : 90); }}><Ico n="calendar" />Calendar</button>
           <button className={`crm-nav${['campaigns', 'action-plans', 'social'].includes(page) ? ' active' : ''}`} onClick={() => { setPage('campaigns'); setCampaignView('list'); loadCampaigns(); loadCampaignProjects(); loadProfiles(); setCampaignAgentFilter(null); }}><Ico n="megaphone" />Marketing</button>
           {/* Billing — links to the CRECO billing surface (crecotx.com),
@@ -5438,6 +5510,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               { id: 'tasks', label: 'Tasks', ico: 'check', badge: overdueCt, go: () => { setPage('tasks'); setTasksSubTab('tasks'); loadTasks(); loadProfiles(); } },
               { id: 'deals', label: 'Deals', ico: 'deals', go: () => { setPage('deals'); setFilter(''); } },
               { id: 'contacts', label: 'Contacts', ico: 'users', go: () => { setPage('contacts'); setNoInfoOnly(false); loadClients(); loadSmartLists(); } },
+              { id: 'email', label: 'Email', ico: 'mail', go: () => setPage('email') },
               { id: 'calendar', label: 'Calendar', ico: 'calendar', go: () => { setPage('calendar'); loadCalendarEvents(calendarFilter === 'week' ? 7 : 30); } },
               { id: 'campaigns', label: 'Marketing', ico: 'megaphone', on: ['campaigns', 'action-plans', 'social'].includes(page), go: () => { setPage('campaigns'); setCampaignView('list'); loadCampaigns(); loadProfiles(); setCampaignAgentFilter(null); } },
               { id: 'properties', label: 'Properties', ico: 'building', go: () => setPage('properties') },
@@ -5503,7 +5576,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               )}
 
               {/* More — only what the top section strip doesn't already show (the strip carries Home, Tasks, Deals,
-                  Contacts, Calendar, Marketing, Properties, Calls, E-Sign and Docs, so they are not repeated here). */}
+                  Contacts, Email, Calendar, Marketing, Properties, Calls, E-Sign and Docs, so they are not repeated here). */}
               <div style={{ padding: '16px 12px 4px' }}>
                 <div style={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'rgba(255,255,255,.4)', padding: '0 6px', marginBottom: 6 }}>More</div>
                 {isAdmin && <button className={`crm-nav${page === 'agents' ? ' active' : ''}`} onClick={() => { setPage('agents'); loadProfiles(); loadActivityReport(activityReportDays); setMobileMenuOpen(false); }}><Ico n="briefcase" />Broker / Agents</button>}
@@ -10855,6 +10928,17 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
             />
           )}
 
+          {page === 'email' && (
+            <EmailCenter isMobile={isMobile}
+              myAddresses={[...gmailAccounts.map(a => a.email), profile.email, session?.user?.email ?? ''].filter(Boolean)}
+              nameFor={nameForEmail}
+              dealLabel={id => deals.find(d => d.id === id)?.client ?? null}
+              clientLabel={id => { const c = clients.find(x => x.id === id); return c ? (`${c.first_name} ${c.last_name}`.trim() || c.email) : null; }}
+              onOpenDraft={d => { void resumeDraft(d); }}
+              onOpenDeal={id => { const d = deals.find(x => x.id === id); if (d) { openDeal(d); setTimeout(() => setDealTab('emails'), 0); } }}
+              onOpenContact={id => { const c = clients.find(x => x.id === id); if (c) setActiveClient(c); else showToast('That contact is not loaded in this workspace'); }}
+              onCompose={() => openCompose()} notify={showToast} />
+          )}
           {page === 'calls' && (
             <CallingLog
               authToken={session?.access_token}
@@ -11236,7 +11320,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     <EmailComposer isMobile={isMobile} title={replyToEmail ? 'Reply' : 'New email'} replyingTo={replyToEmail?.subject}
                       to={activeDeal.client_email} toName={activeDeal.client}
                       mergeName={(activeDeal.client ?? '').trim().split(/\s+/)[0]} mergeProperty={activeDeal.property}
-                      bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`deal:${activeDeal.id}:${replyToEmail?.gmail_thread_id ?? 'new'}`}
+                      bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`deal:${activeDeal.id}:${replyToEmail?.gmail_thread_id ?? 'new'}`} draftMeta={{ kind: 'deal', dealId: activeDeal.id, threadId: replyToEmail?.gmail_thread_id ?? null, toEmail: activeDeal.client_email, toName: activeDeal.client }}
                       moreTo={composeMoreTo} setMoreTo={setComposeMoreTo} cc={composeCc} setCc={setComposeCc}
                       individual={composeIndividual} setIndividual={setComposeIndividual}
                       subject={composeSubject} setSubject={setComposeSubject}
@@ -11269,7 +11353,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
                   {/* Open tracking at a glance: what the deal's sent emails did */}
                   {(() => {
-                    const tracked = dealEmails.filter(e => e.direction === 'sent' && e.tracking_id);
+                    const tracked = dealEmails.filter(e => e.direction === 'sent' && e.tracked);
                     if (!tracked.length) return null;
                     const opened = tracked.filter(e => e.opened_at);
                     const opens = tracked.reduce((t, e) => t + (e.open_count ?? (e.opened_at ? 1 : 0)), 0);
@@ -11315,7 +11399,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         // Open status summary for collapsed header
                         const sentEmails = threadEmails.filter(e => e.direction === 'sent');
                         const openedEmails = sentEmails.filter(e => e.opened_at);
-                        const hasTracked = sentEmails.some(e => e.tracking_id);
+                        const hasTracked = sentEmails.some(e => e.tracked);
                         const senderAddr = latest.direction === 'sent' ? latest.to_email : latest.from_email;
                         return (
                           <div key={threadKey} style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 10, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,.04)' }}>
@@ -11372,7 +11456,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                           </div>
                                           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                                             {e.direction === 'sent' && e.opened_at && (() => { const group = parseAddressList(e.to_email).length + parseAddressList(e.cc_emails).length > 1; return <span title={group ? 'Several people are on this email, so an open can’t be tied to one of them.' : undefined} style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-d1fae5)', color: 'var(--k-065f46)', fontWeight: 600 }}>{group ? `👁 Opened by someone on this email${openTail(e)}` : `👁 Opened${openTail(e)}`}</span>; })()}
-                                            {e.direction === 'sent' && !e.opened_at && e.tracking_id && <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)' }}>Not opened</span>}
+                                            {e.direction === 'sent' && !e.opened_at && e.tracked && <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)' }}>Not opened</span>}
                                             <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>{e.email_date}</span>
                                           </div>
                                         </div>
@@ -13227,7 +13311,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <EmailComposer isMobile={isMobile} title={replyToContactEmail ? 'Reply' : 'New email'} replyingTo={replyToContactEmail?.subject}
                         to={c.email} toName={`${c.first_name} ${c.last_name}`.trim()}
                         mergeName={c.first_name}
-                        bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`contact:${c.id}:${replyToContactEmail?.gmail_thread_id ?? 'new'}`}
+                        bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`contact:${c.id}:${replyToContactEmail?.gmail_thread_id ?? 'new'}`} draftMeta={{ kind: 'contact', clientId: c.id, threadId: replyToContactEmail?.gmail_thread_id ?? null, toEmail: c.email, toName: `${c.first_name} ${c.last_name}`.trim() }}
                         moreTo={composeMoreTo} setMoreTo={setComposeMoreTo} cc={composeCc} setCc={setComposeCc}
                         individual={composeIndividual} setIndividual={setComposeIndividual}
                         subject={composeSubject} setSubject={setComposeSubject}
@@ -13278,7 +13362,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           const snippet = cleanEmailBody(latest.body).slice(0, 120).replace(/\s+/g, ' ');
                           const sentEmails = threadEmails.filter(e => e.direction === 'sent');
                           const openedEmails = sentEmails.filter(e => e.opened_at);
-                          const hasTracked = sentEmails.some(e => e.tracking_id);
+                          const hasTracked = sentEmails.some(e => e.tracked);
                           const senderAddrC = latest.direction === 'sent' ? latest.to_email : latest.from_email;
                           return (
                             <div key={threadKey} style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 10, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,.04)' }}>
@@ -13330,7 +13414,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                             </div>
                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                                               {e.direction === 'sent' && e.opened_at && (() => { const group = parseAddressList(e.to_email).length + parseAddressList(e.cc_emails).length > 1; return <span title={group ? 'Several people are on this email, so an open can’t be tied to one of them.' : undefined} style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-d1fae5)', color: 'var(--k-065f46)', fontWeight: 600 }}>{group ? `👁 Opened by someone on this email${openTail(e)}` : `👁 Opened${openTail(e)}`}</span>; })()}
-                                              {e.direction === 'sent' && !e.opened_at && e.tracking_id && <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)' }}>Not opened</span>}
+                                              {e.direction === 'sent' && !e.opened_at && e.tracked && <span style={{ fontSize: 11, padding: '1px 6px', borderRadius: 10, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)' }}>Not opened</span>}
                                               <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>{e.email_date}</span>
                                             </div>
                                           </div>
@@ -13356,7 +13440,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                       <EmailComposer isMobile={isMobile} title={`Reply to ${emailDisplayName(replyToContactEmail?.from_email ?? c.email)}`}
                                         to={c.email} toName={`${c.first_name} ${c.last_name}`.trim()}
                         mergeName={c.first_name}
-                                        bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`reply:${c.id}:${threadKey}`}
+                                        bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`reply:${c.id}:${threadKey}`} draftMeta={{ kind: 'contact-reply', clientId: c.id, threadId: threadKey, toEmail: c.email, toName: `${c.first_name} ${c.last_name}`.trim() }}
                                         moreTo={composeMoreTo} setMoreTo={setComposeMoreTo} cc={composeCc} setCc={setComposeCc}
                                         individual={composeIndividual} setIndividual={setComposeIndividual}
                                         subject={composeSubject} setSubject={setComposeSubject} subjectReadOnly

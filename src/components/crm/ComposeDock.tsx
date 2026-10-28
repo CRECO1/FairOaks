@@ -145,7 +145,7 @@ export default function ComposeDock(props: {
           individual={individual} setIndividual={setIndividual}
           subject={subject} setSubject={setSubject}
           suggest={props.suggest} nameFor={props.nameFor}
-          draftKey={draftKey} notify={props.notify}
+          draftKey={draftKey} draftMeta={{ kind: 'dock', openTo: request?.to ?? null, openSubject: request?.subject ?? null, toEmail: to || request?.to || null, toName: request?.name ?? null }} notify={props.notify}
           bodyRef={bodyRef} attachments={attachments} setAttachments={setAttachments}
           signature={props.signature} onSyncSignature={props.onSyncSignature}
           sending={sending} onSend={send}
