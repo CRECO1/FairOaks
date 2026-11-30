@@ -7,6 +7,7 @@
  * Never import this in client components or pages without 'use server'.
  */
 import 'server-only';
+import { resolveClientIp } from '@/lib/client-ip';
 
 import { adminClient } from '@/lib/supabase-admin';
 import { NextRequest } from 'next/server';
@@ -69,10 +70,8 @@ export async function writeAuditLog({
   req,
 }: AuditParams): Promise<void> {
   try {
-    const ip =
-      req?.headers.get('x-forwarded-for')?.split(',')[0].trim() ??
-      req?.headers.get('x-real-ip') ??
-      null;
+    const resolved = req ? resolveClientIp(req.headers) : 'unknown';
+    const ip = resolved === 'unknown' ? null : resolved;
 
     const supabase = adminClient();
     const { error } = await supabase.from('audit_logs').insert({

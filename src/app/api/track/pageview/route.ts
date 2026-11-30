@@ -14,6 +14,7 @@
  * contact so their activity shows on the contact card.
  */
 import { redactPrivatePath } from '@/lib/track-redact';
+import { visitorGeo } from '@/lib/visitor-geo';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabase-admin';
 import { rateLimit } from '@/lib/ratelimit';
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest) {
   if (!site || !session_id || !path) return NO_CONTENT();
 
   const h = req.headers;
-  const city = h.get('x-vercel-ip-city');
+  const where = visitorGeo(h);
   const visitor_id = cleanId(body.visitor_id);
   const visitN = typeof body.visit_n === 'number' && body.visit_n > 0 ? Math.min(Math.round(body.visit_n), 10000) : null;
   const row = {
@@ -56,9 +57,9 @@ export async function POST(req: NextRequest) {
     utm_campaign: clip(body.utm_campaign, 128),
     utm_term: clip(body.utm_term, 128),
     utm_content: clip(body.utm_content, 128),
-    country: clip(h.get('x-vercel-ip-country'), 8),
-    region: clip(h.get('x-vercel-ip-country-region'), 16),
-    city: clip(city ? decodeURIComponent(city) : null, 80),
+    country: clip(where.country, 8),
+    region: clip(where.region, 16),
+    city: clip(where.city, 80),
     device: deviceFromUA(ua),
     visitor_id, visit_n: visitN,
     click_ids: cleanClickIds(body.click_ids),

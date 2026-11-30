@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveClientIp } from '@/lib/client-ip';
 import { escapeLike } from '@/lib/like-escape';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createHash } from 'node:crypto';
@@ -30,7 +31,7 @@ async function recordSendHit(
   const isNew = lastMs === null || Date.now() - lastMs >= OPEN_SESSION_GAP_MS;
   try {
     const ua = req.headers.get('user-agent')?.slice(0, 300) ?? null;
-    const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+    const ip = resolveClientIp(req.headers).replace(/^unknown$/, '');
     await supabase.from('crm_send_open_hits').insert([{
       kind, send_id: sendId, user_agent: ua, agent_kind: classifyAgent(ua), counted: isNew,
       ip_hash: ip ? createHash('sha256').update(ip).digest('hex').slice(0, 12) : null,
@@ -155,7 +156,7 @@ export async function GET(req: NextRequest) {
         if (row) {
           try {
             const ua = req.headers.get('user-agent')?.slice(0, 300) ?? null;
-            const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim();
+            const ip = resolveClientIp(req.headers).replace(/^unknown$/, '');
             await supabase.from('crm_email_open_hits').insert([{
               email_id: row.id, user_agent: ua, agent_kind: classifyAgent(ua), counted: isNewOpen,
               ip_hash: ip ? createHash('sha256').update(ip).digest('hex').slice(0, 12) : null,

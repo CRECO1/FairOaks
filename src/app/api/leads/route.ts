@@ -1,4 +1,5 @@
 import { tagLeadNotes } from '@/lib/lead-listing-tag';
+import { resolveClientIp } from '@/lib/client-ip';
 import { NextRequest, NextResponse } from 'next/server';
 import { createLeadFollowUpTask } from '@/lib/lead-followup';
 import { fairOaksEmail } from '@/lib/fair-oaks-email';
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
     const captcha = await verifyRecaptcha(
       body.recaptchaToken,
       'lead_form',
-      req.headers.get('x-forwarded-for')?.split(',')[0].trim(),
+      resolveClientIp(req.headers).replace(/^unknown$/, '') || undefined,
     );
     if (!captcha.ok) {
       console.warn('[lead_form] reCAPTCHA rejected', captcha.reason, captcha.score);

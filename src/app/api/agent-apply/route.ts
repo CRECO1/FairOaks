@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { resolveClientIp } from '@/lib/client-ip';
 import { Resend } from 'resend';
 import { recordIntegrationFailure, recordIntegrationSuccess, LEAD_NOTIFY_KEY } from '@/lib/integration-alert';
 import { createClient } from '@supabase/supabase-js';
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     const captcha = await verifyRecaptcha(
       body.recaptchaToken,
       'agent_apply',
-      req.headers.get('x-forwarded-for')?.split(',')[0].trim(),
+      resolveClientIp(req.headers).replace(/^unknown$/, '') || undefined,
     );
     if (!captcha.ok) {
       console.warn('[agent_apply] reCAPTCHA rejected', captcha.reason, captcha.score);

@@ -17,6 +17,7 @@
  */
 
 import type { NextRequest } from 'next/server';
+import { visitorGeo } from '@/lib/visitor-geo';
 import { stripClickTracking } from '@/lib/strip-click-tracking';
 import { cleanId, cleanClickIds, cleanEnv, cleanFirstTouch, browserFromUA, osFromUA } from '@/lib/track-ingest';
 
@@ -157,11 +158,12 @@ function deviceFrom(ua: string | null, viewportWidth: unknown): string | null {
 export function buildLeadContext(req: NextRequest, body: Record<string, unknown>): LeadContext {
   const h = req.headers;
 
-  const city = str(h.get('x-vercel-ip-city'), 80);
-  const region = str(h.get('x-vercel-ip-country-region'), 40);
-  const country = str(h.get('x-vercel-ip-country'), 8);
+  const where = visitorGeo(h);
+  const city = str(where.city, 80);
+  const region = str(where.region, 40);
+  const country = str(where.country, 8);
   const geoParts = [
-    city ? decodeURIComponent(city) : null,
+    city,
     region,
     country && country !== 'US' ? country : null,
   ].filter(Boolean);

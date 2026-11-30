@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { resolveClientIp } from '@/lib/client-ip';
 import type { NextFetchEvent, NextRequest } from 'next/server';
 import { updateSession } from '@/lib/supabase/middleware';
 import { validateCsrf } from '@/lib/csrf';
@@ -222,7 +223,7 @@ function automationBlocked(request: NextRequest, pathname: string): NextResponse
   const internal = request.headers.get('x-crm-internal');
   if (internal && process.env.CRON_SECRET && internal === process.env.CRON_SECRET) return null;
   if (!isAutomationUA(request.headers.get('user-agent'))) return null;
-  console.warn('[middleware] automated client blocked', { path: pathname, ua: request.headers.get('user-agent'), ip: request.headers.get('x-forwarded-for') });
+  console.warn('[middleware] automated client blocked', { path: pathname, ua: request.headers.get('user-agent'), ip: resolveClientIp(request.headers) });
   return withSecurityHeaders(new NextResponse('Forbidden', { status: 403, headers: { 'X-Robots-Tag': 'noindex, nofollow' } }));
 }
 

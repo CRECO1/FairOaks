@@ -1,4 +1,5 @@
 import { safeObjectName } from '@/lib/safe-object-name';
+import { resolveClientIp } from '@/lib/client-ip';
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { after } from 'next/server';
@@ -20,7 +21,7 @@ import {
 //    header). If the folder's owner switched on viewing, a guest with the password can also list and download its files.
 //    Wrong passwords are counted on the folder: a 15-minute lock after 5, and the link is closed (and the owner told) at 15.
 export const dynamic = 'force-dynamic';
-const ipOf = (req: NextRequest) => (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || null;
+const ipOf = (req: NextRequest) => resolveClientIp(req.headers).replace(/^unknown$/, '') || null;
 const GUEST_DOWNLOAD_TTL_SECONDS = 120;
 
 type State = 'ok' | 'expired' | 'revoked' | 'deleted';

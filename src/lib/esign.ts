@@ -8,6 +8,7 @@
 // token generation, the audit log, and all pdf-lib signature stamping.
 // ─────────────────────────────────────────────────────────────────────────────
 import { randomBytes, createHash } from 'crypto';
+import { resolveClientIp } from '@/lib/client-ip';
 import { isBrokerFilled } from '@/lib/esign-fields';
 import { friendlyTitle } from '@/lib/esign-title';
 import { renderEsignMessage, firstNameOf, companyFor } from '@/lib/esign-message';
@@ -154,8 +155,8 @@ export async function logEvent(
 }
 
 export function clientIp(req: Request): string | null {
-  const h = req.headers;
-  return (h.get('x-forwarded-for')?.split(',')[0].trim()) || h.get('x-real-ip') || null;
+  const ip = resolveClientIp(req.headers);
+  return ip === 'unknown' ? null : ip;
 }
 
 // ── PDF stamping ─────────────────────────────────────────────────────────────

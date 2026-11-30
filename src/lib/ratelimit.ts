@@ -12,6 +12,7 @@
  */
 
 import { Ratelimit } from '@upstash/ratelimit';
+import { resolveClientIp } from '@/lib/client-ip';
 import { Redis } from '@upstash/redis';
 import { NextRequest } from 'next/server';
 
@@ -109,11 +110,8 @@ function getLimiter(key: LimiterKey): Ratelimit | 'unavailable' | null {
 
 /** Extract the best available IP from the request */
 function getIp(req: NextRequest): string {
-  return (
-    req.headers.get('x-forwarded-for')?.split(',')[0].trim() ??
-    req.headers.get('x-real-ip') ??
-    '127.0.0.1'
-  );
+  const ip = resolveClientIp(req.headers);
+  return ip === 'unknown' ? '127.0.0.1' : ip;
 }
 
 /**

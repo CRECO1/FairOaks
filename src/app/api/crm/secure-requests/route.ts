@@ -1,4 +1,5 @@
 import { safeObjectName } from '@/lib/safe-object-name';
+import { resolveClientIp } from '@/lib/client-ip';
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
 import { getCrmContext, assertOwnsResource, hiddenDealIds, isAdminRole, unauthorized, notFound } from '@/lib/crm-auth';
@@ -22,7 +23,7 @@ async function actorName(ctx: Ctx): Promise<string> {
   const { data } = await adminClient().from('crm_profiles').select('first_name, last_name').eq('id', ctx.userId).maybeSingle();
   return [data?.first_name, data?.last_name].filter(Boolean).join(' ') || 'An agent';
 }
-const ipOf = (req: NextRequest) => (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || null;
+const ipOf = (req: NextRequest) => resolveClientIp(req.headers).replace(/^unknown$/, '') || null;
 
 async function loadRequest(id: string, ctx: Ctx): Promise<SecureRequestRow | null> {
   if (!UUID_RE.test(id)) return null;
