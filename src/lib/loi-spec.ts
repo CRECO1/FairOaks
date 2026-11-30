@@ -40,7 +40,8 @@ const OFFICE_PHONE = '(210) 817-3443';
 export function signOffPhoneLine(agentPhone: string | undefined): string {
   const own = (agentPhone ?? '').trim();
   const digits = own.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
-  return !own || digits === OFFICE_PHONE.replace(/\D/g, '') ? `O: ${OFFICE_PHONE}` : `C: ${own} | O: ${OFFICE_PHONE}`;
+  // Standing rule: Zack's personal cell never prints on a document; the office line stands alone instead.
+  return !own || digits === '2103558683' || digits === OFFICE_PHONE.replace(/\D/g, '') ? `O: ${OFFICE_PHONE}` : `C: ${own} | O: ${OFFICE_PHONE}`;
 }
 
 // Everything that differs between the Purchase LOI and the Lease LOI.
