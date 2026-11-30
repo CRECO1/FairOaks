@@ -33,6 +33,16 @@ export interface LoiPurchaseData {
 // Matches crm_form_submissions.values entries + esign.ts PlacedField.
 export interface LoiSigField { page: number; fx: number; fy: number; fw: number; type: string; signerRole: string }
 
+// The sign-off under "Sincerely,": the agent's name, then these lines. Used by the PDF, the on-screen letter and the live document.
+export const SIGN_OFF_COMPANY = 'CRECO Commercial Real Estate Company';
+const OFFICE_PHONE = '(210) 817-3443';
+/** "C: <agent's phone> | O: <office>". An agent whose phone is blank or is the office line gets the office line alone. */
+export function signOffPhoneLine(agentPhone: string | undefined): string {
+  const own = (agentPhone ?? '').trim();
+  const digits = own.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  return !own || digits === OFFICE_PHONE.replace(/\D/g, '') ? `O: ${OFFICE_PHONE}` : `C: ${own} | O: ${OFFICE_PHONE}`;
+}
+
 // Everything that differs between the Purchase LOI and the Lease LOI.
 export interface LoiSpec {
   kind: 'purchase' | 'lease';

@@ -4,7 +4,7 @@ import { driveContext } from '@/lib/drive-server';
 import { markdownToDriveState } from '@/lib/drive-markdown';
 import { logDocEvent } from '@/lib/drive-events';
 import { DOC_COLS } from '@/lib/drive-types';
-import { specForForm, type LoiPurchaseData } from '@/lib/loi-spec';
+import { specForForm, SIGN_OFF_COMPANY, signOffPhoneLine, type LoiPurchaseData } from '@/lib/loi-spec';
 
 // "Edit as a live document" for a Letter of Intent filed in Drive: writes the letter out as a NEW live My Drive document in the same folder
 // (same team sharing), so it can be edited together — and linked to a deal or contact card as itself — like any other document.
@@ -28,11 +28,15 @@ function loiToMarkdown(d: LoiPurchaseData, spec: { title: string; boilerplate: s
   if (d.additionalTerms?.trim()) { out.push('**Other Stipulations:**'); for (const p of lines(d.additionalTerms)) out.push(p); }
   for (const p of spec.boilerplate) out.push(p);
   out.push('Sincerely,');
-  for (const l of [d.agentName, d.agentEmail, d.agentPhone]) if (l?.trim()) out.push(l.trim());
-  if (spec.partyHeading) out.push(`**${spec.partyHeading}**`);
+  // An empty paragraph to sign above, then name / company / phones / email as one tight block (lines ending in a backslash break).
+  out.push('&nbsp;');
+  const name = d.agentName?.trim();
+  out.push([name ? `**${name}**` : '', SIGN_OFF_COMPANY, signOffPhoneLine(d.agentPhone), d.agentEmail?.trim()].filter(Boolean).join('\\\n'));
+  out.push('---');
   const parties = (d.sellers?.length ? d.sellers : [{ entity: '', signatory: '' }]).slice(0, 2);
-  for (const s of parties) {
+  for (const [i, s] of parties.entries()) {
     out.push('**AGREED TO & ACCEPTED BY:**');
+    if (i === 0 && spec.partyHeading) out.push(`**${spec.partyHeading}**`);
     out.push(s.entity?.trim() || '______________________________');
     out.push('Signature: ______________________________');
     out.push(`Name: ${s.signatory?.trim() || '______________________________'}`);

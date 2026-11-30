@@ -117,7 +117,18 @@ export function markdownToDocJson(markdown: string): PMNode {
     // A paragraph runs until a blank line or the start of another block; its lines are joined with spaces.
     const p: string[] = [];
     while (i < lines.length && lines[i].trim() && !/^\s*```/.test(lines[i]) && !/^#{1,6}\s/.test(lines[i]) && !BULLET.test(lines[i]) && !ORDERED.test(lines[i]) && !/^\s*>/.test(lines[i])) p.push(lines[i++].trim());
-    blocks.push(para(p.join(' ')));
+    // Except: a line ending in a backslash keeps its line break (a name / company / phone block), and a lone &nbsp; is an empty line.
+    if (p.length === 1 && p[0] === '&nbsp;') { blocks.push({ type: 'paragraph' }); continue; }
+    const content: PMNode[] = [];
+    let run: string[] = [];
+    const flush = () => { content.push(...inline(run.join(' ').trim())); run = []; };
+    p.forEach((l, k) => {
+      const br = l.endsWith('\\') && k < p.length - 1;
+      run.push(br ? l.slice(0, -1) : l);
+      if (br) { flush(); content.push({ type: 'hardBreak' }); }
+    });
+    flush();
+    blocks.push(content.length ? { type: 'paragraph', content } : { type: 'paragraph' });
   }
   return { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] };
 }

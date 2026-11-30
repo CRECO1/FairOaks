@@ -7,7 +7,7 @@
 // values: sigFields, builder_data } to crm_form_submissions, so the e-sign flow is
 // unchanged. Which document it is comes from the LoiSpec prop.
 import React, { useEffect, useRef, useState } from 'react';
-import {
+import { SIGN_OFF_COMPANY, signOffPhoneLine,
   renderLoi, LOI_PURCHASE_SPEC,
   type LoiPurchaseData, type LoiTermRow, type LoiSeller, type LoiSpec,
 } from '@/lib/loi-doc';
@@ -432,15 +432,19 @@ export default function LoiBuilder({ formId, spec: specProp = LOI_PURCHASE_SPEC,
 
             {/* Sign-off */}
             <div style={{ margin: '18px 0 6px' }}>Sincerely,</div>
-            <div style={{ marginBottom: 22, maxWidth: 320 }}>
-              <Lk k="agentName"><RichText value={data.agentName} onChange={v => patch({ agentName: v })} placeholder="Your name" /></Lk>
+            {/* Name, company, phones, email: the same order the PDF prints. The office line is added for you. */}
+            <div style={{ margin: '20px 0 16px', maxWidth: 360 }}>
+              <div style={{ fontWeight: 700 }}><Lk k="agentName"><RichText value={data.agentName} onChange={v => patch({ agentName: v })} placeholder="Your name" /></Lk></div>
+              <div>{SIGN_OFF_COMPANY}</div>
+              <Lk k="agentPhone"><RichText value={data.agentPhone} onChange={v => patch({ agentPhone: v })} placeholder="Your cell phone" /></Lk>
+              <div style={{ fontSize: '.9em', color: '#6b7280' }}>Prints as: {signOffPhoneLine(data.agentPhone)}</div>
               <Lk k="agentEmail"><RichText value={data.agentEmail} onChange={v => patch({ agentEmail: v })} placeholder="Your email" /></Lk>
-              <Lk k="agentPhone"><RichText value={data.agentPhone} onChange={v => patch({ agentPhone: v })} placeholder="Your phone" /></Lk>
             </div>
+            <div style={{ borderTop: '1px solid #d1d5db', marginBottom: 16 }} />
 
             {/* Seller acceptance */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-              <span style={{ fontWeight: 700 }}>{spec.partyHeading}</span>
+              <span style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 11.5, color: '#6b7280' }}>Who signs:</span>
               <div style={{ display: 'flex', gap: 5, fontFamily: "'DM Sans',sans-serif" }}>
                 <button onClick={() => setSellerCount(1)} style={{ fontSize: 11.5, fontWeight: 700, color: twoSellers ? '#9ca3af' : '#fff', background: twoSellers ? '#fff' : '#c9922c', border: '1px solid ' + (twoSellers ? '#e5e7eb' : '#c9922c'), borderRadius: 6, padding: '3px 9px', cursor: 'pointer' }}>1 signer</button>
                 <button onClick={() => setSellerCount(2)} style={{ fontSize: 11.5, fontWeight: 700, color: twoSellers ? '#fff' : '#9ca3af', background: twoSellers ? '#c9922c' : '#fff', border: '1px solid ' + (twoSellers ? '#c9922c' : '#e5e7eb'), borderRadius: 6, padding: '3px 9px', cursor: 'pointer' }}>2 signers</button>
@@ -449,6 +453,7 @@ export default function LoiBuilder({ formId, spec: specProp = LOI_PURCHASE_SPEC,
             {data.sellers.map((s, i) => (
               <div key={i} style={{ marginBottom: 20 }}>
                 <div style={{ fontWeight: 700, fontSize: 12.5, letterSpacing: 0.3, margin: '6px 0 10px' }}>AGREED TO &amp; ACCEPTED BY:</div>
+                {i === 0 && spec.partyHeading && <div style={{ fontWeight: 700, marginBottom: 8 }}>{spec.partyHeading}</div>}
                 <div data-lk={`seller:${i}:entity`} style={{ maxWidth: 360, marginBottom: 12 }}><RichText value={s.entity} onChange={v => setSeller(i, { entity: v })} placeholder={`${spec.partyNoun} ${i + 1} — entity / name`} /><div style={{ borderBottom: '1px solid #9ca3af', marginTop: -2 }} /></div>
                 <div style={{ display: 'flex', alignItems: 'flex-end', marginBottom: 12, maxWidth: 420 }}><span>Signature:</span><span style={SIGLINE} /><span style={{ fontFamily: "'DM Sans',sans-serif", fontSize: 10.5, color: '#b08833', marginLeft: 8, whiteSpace: 'nowrap' }}>✎ signed at e-sign</span></div>
                 <div style={{ display: 'flex', alignItems: 'flex-end', marginBottom: 12, maxWidth: 420 }}><span>Name:</span><div data-lk={`seller:${i}:signatory`} style={{ flex: 1, marginLeft: 8, borderBottom: '1px solid #9ca3af' }}><RichText value={s.signatory} onChange={v => setSeller(i, { signatory: v })} placeholder="printed name" /></div></div>

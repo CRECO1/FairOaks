@@ -14,7 +14,7 @@
 // everything else.
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { parseRich, drawRichText, countRichLines, type RichFonts } from '@/lib/rich-text';
-import { LOI_PURCHASE_SPEC, SELLER_ROLES, exhibitLetter, type LoiSpec, type LoiPurchaseData, type LoiTermRow, type LoiSigField, type LoiSeller } from '@/lib/loi-spec';
+import { LOI_PURCHASE_SPEC, SIGN_OFF_COMPANY, signOffPhoneLine, SELLER_ROLES, exhibitLetter, type LoiSpec, type LoiPurchaseData, type LoiTermRow, type LoiSigField, type LoiSeller } from '@/lib/loi-spec';
 
 // Existing importers keep working: everything that moved is re-exported from here.
 export * from '@/lib/loi-spec';
@@ -172,19 +172,27 @@ export async function renderLoi(
 
   // ── Sign-off ─────────────────────────────────────────────────────────────────
   staticBlock('Sincerely,', 14);
-  if (data.agentName) leftBlock(data.agentName, M, 320);
+  spacer(14); // room to sign above the name
+  ensure(4 * lh + 20); // the name block never splits across pages
+  if (data.agentName) leftBlock(`**${data.agentName.replace(/\*\*/g, '')}**`, M, 320);
+  leftBlock(SIGN_OFF_COMPANY, M, 320);
+  leftBlock(signOffPhoneLine(data.agentPhone), M, 320);
   if (data.agentEmail) leftBlock(data.agentEmail, M, 320);
-  if (data.agentPhone) leftBlock(data.agentPhone, M, 320, 20);
+  spacer(8);
+  page.drawLine({ start: { x: M, y }, end: { x: RIGHT, y }, thickness: 0.7, color: lineCol });
+  y -= 22;
 
   // ── Acceptance block(s) — emit signature + date PlacedFields ─────────────────
   const SIGW = 250, LABX = M + 64;
   function recordSig(x: number, baselineY: number, w: number, type: string, role: string) {
     sigFields.push({ page: pageIndex + 1, fx: x / PW, fy: (PH - baselineY) / PH, fw: w / PW, type, signerRole: role });
   }
-  function acceptanceBlock(seller: LoiSeller, role: string) {
-    ensure(5 * 24 + 16);
+  function acceptanceBlock(seller: LoiSeller, role: string, heading: string) {
+    ensure(5 * 24 + 36);
     page.drawText('AGREED TO & ACCEPTED BY:', { x: M, y, size: 9.5, font: bold, color: ink });
-    y -= 26;
+    y -= 20;
+    if (heading) { page.drawText(heading, { x: M, y, size: BODY, font: bold, color: ink }); y -= 20; }
+    y -= 6;
     // Entity / name line (baked)
     page.drawLine({ start: { x: M, y: y - 1.5 }, end: { x: M + SIGW + 44, y: y - 1.5 }, thickness: 0.7, color: lineCol });
     if (seller.entity) drawRichText({ page, runs: runs(seller.entity), x: M + 2, y, size: BODY, lineHeight: lh, maxW: Infinity, fonts: rich, color: ink });
@@ -199,13 +207,8 @@ export async function renderLoi(
       y -= 24;
     }
   }
-  spacer(6);
-  if (spec.partyHeading) {
-    page.drawText(spec.partyHeading, { x: M, y, size: BODY, font: bold, color: ink });
-    y -= 20;
-  }
   const sellers = (data.sellers && data.sellers.length ? data.sellers : [{ entity: '', signatory: '' }]).slice(0, 2);
-  sellers.forEach((s, i) => { if (i > 0) spacer(14); acceptanceBlock(s, SELLER_ROLES[i] ?? 'client'); });
+  sellers.forEach((s, i) => { if (i > 0) spacer(14); acceptanceBlock(s, SELLER_ROLES[i] ?? 'client', i === 0 ? spec.partyHeading : ''); });
 
   // ── Exhibit page (e.g. Elkhorn Point "Exhibit A - Site Plan") ────────────────
   // Its own page after the acceptance block, image scaled to fit inside the margins.
