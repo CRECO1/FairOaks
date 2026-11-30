@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCrmContext, assertOwnsResource, unauthorized, notFound, dbError } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
+import { chicagoToday } from '@/lib/chicago-time';
 import { notifyTeammates } from '@/lib/teammate-notify';
 import { listingTagIdsForText } from '@/lib/listing-tags-server';
 
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
   const { data, error } = await db.from('crm_deal_notes')
     .insert({ deal_id: dealId, author_id: ctx.userId, body: text, tagged_listing_ids: taggedListings }).select('id, deal_id, author_id, body, created_at').single();
   if (error) return dbError('api/crm/deal-notes POST', error);
-  await db.from('crm_deals').update({ last_touch: new Date().toISOString().slice(0, 10) }).eq('id', dealId);
+  await db.from('crm_deals').update({ last_touch: chicagoToday() }).eq('id', dealId);
 
   // @FirstName mentions → teammates
   const hits = Array.from(new Set([...text.matchAll(/@(\w+)/g)].map(m => m[1].toLowerCase())));

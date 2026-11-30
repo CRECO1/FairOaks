@@ -3,6 +3,7 @@
 // Now it asks the CRM to do it through /api/webhook/lead with `web_lead_sync: true`, so the public site needs no CRM database key.
 // Nothing here runs unless the sender sets that flag; Zapier / Crexi / other senders are unaffected.
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { chicagoToday } from '@/lib/chicago-time';
 
 export const WEB_SYNC_TYPES = ['Buyer', 'Seller', 'Tenant', 'Landlord/Investor', 'Agent', 'Broker', 'Other'];
 const DEAL_TYPES = ['Buyer Purchase', 'Seller Listing', 'Tenant Lease', 'Landlord Listing'];
@@ -67,7 +68,7 @@ export async function syncProspectExtras(supabase: SupabaseClient, a: {
       client_id: clientId, client: [firstName, lastName].filter(Boolean).join(' ') || 'Web Lead',
       client_email: email ?? '', client_phone: phone || '', type: dealType, property: s(body.property_interest, 300) ?? '',
       value: 0, notes: a.message, agent_id: agentId, stage: 'Prospect',
-      last_touch: new Date().toISOString().slice(0, 10), business_unit: 'commercial',
+      last_touch: chicagoToday(), business_unit: 'commercial',
     }]);
     if (dealErr) console.error('[web-lead-sync] deal insert failed:', dealErr.message);
   } catch (e) {
