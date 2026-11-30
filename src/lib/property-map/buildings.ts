@@ -113,6 +113,23 @@ export function toBuildings<P extends MappableProperty>(properties: P[]): Buildi
   return [...map.values()];
 }
 
+const FILLER = new Set(['THE', 'A', 'OF', 'AND', 'LLC', 'INC', 'LP', 'LTD', 'PLLC', 'PC', 'CO', 'CORP', 'COMPANY', 'GROUP']);
+// First words too common to identify a business on their own.
+const GENERIC = new Set(['SAN', 'TEXAS', 'AMERICAN', 'NATIONAL', 'UNITED', 'FIRST', 'SOUTH', 'NORTH', 'ALAMO', 'LONE', 'HILL', 'NEW']);
+const words = (name: string) => name.toUpperCase().replace(/['.]/g, '').split(/[^A-Z0-9]+/).filter(w => w && !FILLER.has(w));
+
+/**
+ * Is a CRM contact the same business as a state record at this building? The two are rarely spelled alike
+ * ("Buildingstars Commercial Cleaning Solutions" vs "BUILDINGSTARS OPERATIONS, INC."). Same full name always
+ * counts; otherwise the same distinctive first word in the same suite.
+ */
+export function sameBusiness(a: { name: string; suite: string }, b: { name: string; suite: string }): boolean {
+  const x = words(a.name), y = words(b.name);
+  if (!x.length || !y.length) return false;
+  if (x.join('') === y.join('')) return true;
+  return !!a.suite && a.suite === b.suite && x[0] === y[0] && x[0].length >= 5 && !GENERIC.has(x[0]);
+}
+
 /** Plain words for a NAICS code (first two digits), so an agent sees "Restaurant" not "722511". */
 export function naicsLabel(code?: string | null): string {
   const c = (code || '').trim();

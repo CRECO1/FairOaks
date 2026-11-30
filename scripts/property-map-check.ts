@@ -1,6 +1,6 @@
 // Offline checks for the property map's address matching. Run: node_modules/.bin/tsx scripts/property-map-check.ts
 import assert from 'node:assert/strict';
-import { parseStreet, sameStreet, suiteOfAddress, toBuildings, naicsLabel } from '../src/lib/property-map/buildings';
+import { parseStreet, sameStreet, suiteOfAddress, toBuildings, naicsLabel, sameBusiness } from '../src/lib/property-map/buildings';
 
 let n = 0;
 const ok = (v: unknown, msg: string) => { assert.ok(v, msg); n++; };
@@ -31,5 +31,12 @@ const b = toBuildings([
 ok(b.length === 2, 'two buildings');
 ok(b[0].records.length === 2, 'suites grouped');
 ok(naicsLabel('722511') === 'Food and drink' && naicsLabel('621492') === 'Medical' && naicsLabel('') === '', 'naics');
+
+const at = (name: string, suite = '') => ({ name, suite });
+ok(sameBusiness(at('Buildingstars Commercial Cleaning Solutions', '100'), at('BUILDINGSTARS OPERATIONS, INC.', '100')), 'same first word, same suite');
+ok(sameBusiness(at('Acme Roofing LLC'), at('ACME ROOFING, INC.')), 'same name');
+ok(!sameBusiness(at('Buildingstars Cleaning', '100'), at('BUILDINGSTARS OPERATIONS', '200')), 'other suite');
+ok(!sameBusiness(at('Texas Oncology', '5'), at('TEXAS CRITTER EVICTORS', '5')), 'generic first word');
+ok(!sameBusiness(at('Regus Management', '100'), at('GATORDUMPSTERS', '100')), 'same suite, different business');
 
 console.log(`property-map checks: ${n} passed`);

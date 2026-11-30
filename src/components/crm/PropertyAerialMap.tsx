@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LeafletMap, LayerGroup, CircleMarker, TileLayer } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { toBuildings, type Building, type MappableProperty } from '@/lib/property-map/buildings';
+import { toBuildings, sameBusiness, type Building, type MappableProperty } from '@/lib/property-map/buildings';
 import { brokerPhone } from '@/lib/property-filters';
 import StarButton from '@/components/crm/StarButton';
 
@@ -61,6 +61,9 @@ const norm = (s: string) => s.toUpperCase().replace(/\b(LLC|INC|LP|LTD|PLLC|PC|C
 /** Where the agent was looking, kept while the page stays open. */
 let lastView: { lat: number; lng: number; zoom: number; sig: string } | null = null;
 
+/** Pins shrink when zoomed out, so a whole city is not one blanket of dots. */
+const pinRadius = (zoom: number, many: boolean) => (zoom >= 15 ? 7 : zoom >= 13 ? 5 : 3.5) + (many ? 2 : 0);
+
 const money = (n?: number | null) => (n == null ? '' : n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(2)}M` : `$${n.toLocaleString()}`);
 const priceOf = (p: MapRecord) => (p.sale_price ? money(p.sale_price) : p.asking_rate ? String(p.asking_rate) : '');
 const ownerOf = (records: MapRecord[]) => {
@@ -94,6 +97,7 @@ export default function PropertyAerialMap({ properties, starred, onToggleStar, o
 
   const elRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const LRef = useRef<typeof import('leaflet') | null>(null);
   const markersRef = useRef<LayerGroup | null>(null);
@@ -146,6 +150,12 @@ export default function PropertyAerialMap({ properties, starred, onToggleStar, o
       mapRef.current = map;
       markersRef.current = L.layerGroup().addTo(map);
       map.on('moveend', refreshInView);
+      map.on('zoomend', () => {
+        for (const [key, m] of markerByKey.current) {
+          const b = buildingsRef.current.find(x => x.key === key);
+          m.setRadius(pinRadius(map.getZoom(), (b?.records.length ?? 1) > 1));
+        }
+      });
       ro = new ResizeObserver(() => { mapRef.current?.invalidateSize(); });
       ro.observe(elRef.current);
       setReady(true);
@@ -159,6 +169,11 @@ export default function PropertyAerialMap({ properties, starred, onToggleStar, o
       setReady(false);
     };
   }, [refreshInView]);
+
+  // Opening Map view brings the whole map on screen (it sits below the search and filter chips).
+  useEffect(() => {
+    if (ready && !isMobile) wrapRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [ready, isMobile]);
 
   useEffect(() => {
     const L = LRef.current, map = mapRef.current;
@@ -194,7 +209,7 @@ export default function PropertyAerialMap({ properties, starred, onToggleStar, o
     for (const b of buildings) {
       const star = b.records.some(r => starred.has(r.id));
       const m = L.circleMarker([b.lat, b.lng], {
-        radius: b.records.length > 1 ? 9 : 7, color: star ? '#111827' : '#fff', weight: star ? 3 : 2,
+        radius: pinRadius(mapRef.current?.getZoom() ?? 11, b.records.length > 1), color: star ? '#111827' : '#fff', weight: star ? 3 : 1.5,
         fillColor: pinColor((b.records[0] as MapRecord).asset_type), fillOpacity: 0.95,
       });
       m.bindTooltip(`${b.title}${b.records.length > 1 ? ` · ${b.records.length} records` : ''}`, { direction: 'top', offset: [0, -6] });
@@ -260,7 +275,7 @@ export default function PropertyAerialMap({ properties, starred, onToggleStar, o
           {unmapped.toLocaleString()} of these records have no map pin yet, so they are only in List view.
         </div>
       )}
-      <div style={wrap}>
+      <div ref={wrapRef} style={wrap}>
         <div ref={panelRef} style={sideStyle}>
           {selected ? (
             <BuildingPanel key={selected.key} building={selected as Building<MapRecord>} businessUnit={businessUnit} authToken={authToken}
@@ -393,11 +408,12 @@ function BuildingPanel({ building, businessUnit, authToken, onToast, onOpen, sta
   const rows = useMemo(() => {
     if (!roster) return [];
     const gone = new Set(edits.filter(e => e.hidden).map(e => `${e.name}|${e.suite}`));
-    const known = new Set(roster.contacts.map(c => norm(c.name)));
+    // A business already in Contacts is shown once, as the CRM contact.
+    const known = (x: { name: string; suite: string }) => roster.contacts.some(c => sameBusiness(c, x));
     return [
       ...roster.contacts.map(c => ({ source: 'crm' as const, name: c.name, suite: c.suite, detail: [c.type, c.person].filter(Boolean).join(' · '), phone: c.phone, gone: false })),
-      ...edits.filter(e => !e.hidden && !known.has(norm(e.name))).map(e => ({ source: 'added' as const, name: e.name, suite: e.suite, detail: 'Added by an agent', phone: '', gone: false })),
-      ...roster.permits.filter(p => !known.has(norm(p.name))).map(p => ({ source: 'state' as const, name: p.name, suite: p.suite, detail: [p.kind, p.since ? `since ${p.since}` : ''].filter(Boolean).join(' · '), phone: '', gone: gone.has(`${p.name}|${p.suite}`) })),
+      ...edits.filter(e => !e.hidden && !known(e)).map(e => ({ source: 'added' as const, name: e.name, suite: e.suite, detail: 'Added by an agent', phone: '', gone: false })),
+      ...roster.permits.filter(p => !known(p)).map(p => ({ source: 'state' as const, name: p.name, suite: p.suite, detail: [p.kind, p.since ? `since ${p.since}` : ''].filter(Boolean).join(' · '), phone: '', gone: gone.has(`${p.name}|${p.suite}`) })),
     ];
   }, [roster, edits]);
   const present = rows.filter(r => !r.gone);
