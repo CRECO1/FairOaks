@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     db.from('crm_client_activities').select('created_at, tagged_listing_ids').eq('client_id', id).order('created_at', { ascending: true }).limit(500),
     excludeHiddenDeals(db.from('crm_deal_emails').select('direction, email_at, email_date').eq('client_id', id), hiddenIds).order('email_date', { ascending: true }).limit(500),
     excludeHiddenDeals(db.from('crm_call_log').select('started_at').eq('contact_id', id), hiddenIds).order('started_at', { ascending: true }).limit(300),
-    db.from('crm_deals').select('id, stage, created_at, property').eq('client_id', id).order('created_at', { ascending: true }).limit(50),
+    db.from('crm_deals').select('id, stage, created_at, property').or(`client_id.eq.${id},additional_contact_ids.cs.{${id}}`).order('created_at', { ascending: true }).limit(50),
   ]);
   const hidden = new Set(hiddenIds);
   const myDeals = (deals ?? []).filter(d => !hidden.has(d.id as string));

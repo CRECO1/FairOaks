@@ -102,6 +102,16 @@ export async function POST(req: NextRequest) {
     else if (table === 'crm_secure_requests') return dbError('move secure folders to the surviving contact', rErr);
   }
 
+  // Deals that list a duplicate as an ADDITIONAL contact (an array, so not covered by REF_TABLES).
+  const { data: extraOn, error: xErr } = await db.from('crm_deals').select('id, client_id, additional_contact_ids').overlaps('additional_contact_ids', dupIds);
+  if (xErr) return dbError('find deals listing the duplicates', xErr);
+  for (const d of extraOn ?? []) {
+    const next = uniq((d.additional_contact_ids as string[]).map(id => (dupIds.includes(id) ? primaryId : id))).filter(id => id !== d.client_id);
+    const { error: uErr } = await db.from('crm_deals').update({ additional_contact_ids: next }).eq('id', d.id);
+    if (uErr) return dbError('move additional deal contacts to the surviving contact', uErr);
+    refsMoved += 1;
+  }
+
   const { error: dErr } = await db.from('crm_clients').delete().in('id', dupIds);
   if (dErr) return dbError('delete duplicates', dErr);
 

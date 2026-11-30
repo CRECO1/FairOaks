@@ -63,6 +63,7 @@ import ContactsView from '@/components/crm/ContactsView';
 import CampaignEngagedPanel from '@/components/crm/CampaignEngagedPanel';
 import CampaignPreflight from '@/components/crm/CampaignPreflight';
 import CallTapPrompt from '@/components/crm/CallTapPrompt';
+import DealExtraContacts from '@/components/crm/DealExtraContacts';
 import MentionTextarea, { parseMentionContactIds, parseMentionIds } from '@/components/crm/MentionTextarea';
 import { parseListingTagIds, listingTagLabel, listingTagToken, suggestListingTag, type TagListing } from '@/lib/listing-tags';
 import TaggedText from '@/components/crm/TaggedText';
@@ -152,7 +153,7 @@ interface SmartList { id: string; created_by: string; name: string; filters: Rec
 interface ActionPlan { id: string; created_by: string; name: string; description: string; trigger_type: 'manual' | 'new_contact' | 'stage_change' | 'tag_added'; trigger_value?: string; audience?: string | null; status: 'active' | 'paused'; steps?: ActionPlanStep[]; step_count?: number; enrollment_count?: number; send_count?: number; open_count?: number; open_rate?: number | null; created_at: string; updated_at: string; }
 interface ActionPlanStep { id?: string; plan_id?: string; step_order: number; type: 'email' | 'sms' | 'task' | 'note'; delay_days: number; subject?: string; body: string; }
 interface ActionPlanEnrollment { id: string; plan_id: string; client_id: string; current_step: number; next_step_at: string | null; active: boolean; started_at: string; client?: Client; }
-interface Deal { id: string; client_id?: string; tagged_contact_ids?: string[]; tagged_listing_ids?: string[]; tags?: string[]; client: string; client_email: string; client_phone: string; type: string; property: string; value: number; earned_commission?: number | null; agent_id: string; assigned_agent_ids: string[]; stage: string; notes: string; lost_reason?: string; listing_id?: string | null; representation_side?: string | null; is_restricted?: boolean; created_at: string; last_touch: string; emails?: DealEmail[]; }
+interface Deal { id: string; client_id?: string; additional_contact_ids?: string[]; tagged_contact_ids?: string[]; tagged_listing_ids?: string[]; tags?: string[]; client: string; client_email: string; client_phone: string; type: string; property: string; value: number; earned_commission?: number | null; agent_id: string; assigned_agent_ids: string[]; stage: string; notes: string; lost_reason?: string; listing_id?: string | null; representation_side?: string | null; is_restricted?: boolean; created_at: string; last_touch: string; emails?: DealEmail[]; }
 interface DealEmail { id: string; deal_id: string | null; client_id?: string | null; direction: 'sent' | 'received'; from_email: string; to_email: string; subject: string; body: string; body_html?: string | null; email_date: string; tracking_id?: string; opened_at?: string | null; last_opened_at?: string | null; open_count?: number; tracked?: boolean; gmail_thread_id?: string | null; gmail_message_id?: string | null; rfc_message_id?: string | null; cc_emails?: string | null; bcc_emails?: string | null; email_at?: string | null; created_at?: string; attachments?: Array<{ name: string; size: number; mime: string; path: string | null }> | null; }
 interface DealDoc { id: string; deal_id: string; name: string; storage_path: string; file_size: number; file_type: string; uploaded_by: string; created_at: string; url?: string; }
 interface CalendarEvent { id: string; title: string; description: string | null; location: string | null; start: string | null; end: string | null; allDay: boolean; attendees: { email: string; name: string | null; self: boolean }[]; htmlLink: string | null; status: string; }
@@ -5982,13 +5983,16 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     if (typeof window !== 'undefined') sessionStorage.setItem('activeDealId', deal.id);
   }
 
+  /** Names of a deal's additional contacts, lower-cased, so searching for either person finds the deal. */
+  const extraNames = (d: Deal) => (d.additional_contact_ids ?? []).map(id => { const c = clients.find(x => x.id === id); return c ? `${c.first_name} ${c.last_name}` : ''; }).join(' | ').toLowerCase();
+
   // ── Filtered deals ────────────────────────────────────────────────────────────
   const filteredDeals = deals.filter(d => {
     if (filter && d.type !== filter) return false;
     // Case-insensitive substring, matching how contacts filter by tag — the book
     // contains variants and nobody should have to remember which casing won.
     if (dealTagFilter && !(d.tags ?? []).some(t => t.toLowerCase().includes(dealTagFilter.toLowerCase()))) return false;
-    if (search && !d.client.toLowerCase().includes(search.toLowerCase()) && !d.property?.toLowerCase().includes(search.toLowerCase())) return false;
+    if (search && !d.client.toLowerCase().includes(search.toLowerCase()) && !d.property?.toLowerCase().includes(search.toLowerCase()) && !extraNames(d).includes(search.toLowerCase())) return false;
     // Owner only, so the number on the chip is exactly what the board then shows.
     if (dealOwnerFilter && d.agent_id !== dealOwnerFilter) return false;
     return true;
@@ -8786,7 +8790,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   const carried = !!current.due_date && dayDiff(current.due_date) > 0 && isListCall(current as never);
                   const overdueDays = current.due_date && !carried ? dayDiff(current.due_date) : 0;
                   const isOverdue = overdueDays > 0;
-                  const deal = c ? deals.find(d => d.client_id === c.id) ?? null : null;
+                  const deal = c ? deals.find(d => d.client_id === c.id) ?? deals.find(d => (d.additional_contact_ids ?? []).includes(c.id)) ?? null : null;
                   const fmtDay = (s?: string | null) => s ? new Date(s.length <= 10 ? s + 'T12:00:00' : s).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
                   const TYPE_COLORS: Record<string, { bg: string; fg: string }> = {
                     Buyer: { bg: 'var(--k-eff6ff)', fg: 'var(--k-2563eb)' }, Seller: { bg: 'var(--k-f0fdf4)', fg: 'var(--k-16a34a)' },
@@ -12388,6 +12392,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
             <DealHeader
               deal={activeDeal}
               valueLabel={fmtVal(activeDeal)}
+              alsoNames={(activeDeal.additional_contact_ids ?? []).filter(id => id !== activeDeal.client_id).map(id => clients.find(c => c.id === id)).filter((c): c is Client => !!c).map(c => `${c.first_name} ${c.last_name}`.replace(/\s+/g, ' ').trim())}
               typeStyle={Object.fromEntries((TYPE_COLORS[activeDeal.type] || '').split(';').map(s => s.split(':'))) as React.CSSProperties}
               profiles={profiles}
               isAdmin={isAdmin}
@@ -12648,6 +12653,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <div style={{ marginTop: 5, fontSize: 12, color: 'var(--k-c2410c)' }}>⚠️ Not linked — this deal won&apos;t appear on any contact card.</div>
                     )}
                   </div>
+                  <div style={{ gridColumn: '1/-1' }}>
+                    <DealExtraContacts key={activeDeal.id} clients={clients} primaryId={activeDeal.client_id} ids={activeDeal.additional_contact_ids ?? []}
+                      onChange={async (ids, who, added) => { await updateDeal(activeDeal.id, { additional_contact_ids: ids }); showToast(added ? `${who} added to this deal` : `${who} removed from this deal`); }}
+                      onOpen={id => { const c = clients.find(x => x.id === id); if (c) { setActiveDeal(null); setShowDealAgentPicker(false); setDealTab('overview'); if (typeof window !== 'undefined') sessionStorage.removeItem('activeDealId'); openEntity('contact', c.id); } }} />
+                  </div>
                   <div><label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Client Name</label><input className="crm-input" style={{ marginTop: 4 }} defaultValue={activeDeal.client} onBlur={e => updateDeal(activeDeal.id, { client: e.target.value })} /></div>
                   <div><label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Email</label><input className="crm-input" type="email" style={{ marginTop: 4 }} defaultValue={activeDeal.client_email} onBlur={e => updateDeal(activeDeal.id, { client_email: e.target.value })} /></div>
                   <div><label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Phone</label><input className="crm-input" style={{ marginTop: 4 }} defaultValue={activeDeal.client_phone} onBlur={e => updateDeal(activeDeal.id, { client_phone: e.target.value })} /></div>
@@ -12790,7 +12800,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     <div id="deal-compose">
                     <EmailComposer isMobile={isMobile} title={replyToEmail ? 'Reply' : 'New email'} replyingTo={replyToEmail?.subject}
                       to={activeDeal.client_email || undefined} toName={activeDeal.client}
-                      quickAdd={(activeDeal.tagged_contact_ids ?? []).map(id => clients.find(c => c.id === id)).filter((c): c is Client => !!c && !!c.email).map(c => ({ name: `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || c.email, email: c.email }))}
+                      quickAdd={[...new Set([...(activeDeal.additional_contact_ids ?? []), ...(activeDeal.tagged_contact_ids ?? [])])].filter(id => id !== activeDeal.client_id).map(id => clients.find(c => c.id === id)).filter((c): c is Client => !!c && !!c.email).map(c => ({ name: `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || c.email, email: c.email }))}
                       mergeName={(activeDeal.client ?? '').trim().split(/\s+/)[0]} mergeProperty={activeDeal.property}
                       bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`deal:${activeDeal.id}:${replyToEmail?.gmail_thread_id ?? 'new'}`} draftContext={{ kind: 'deal', id: activeDeal.id, label: activeDeal.client, replyToId: replyToEmail?.id }}
                       moreTo={composeMoreTo} setMoreTo={setComposeMoreTo} cc={composeCc} setCc={setComposeCc}
@@ -13917,7 +13927,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       {/* ── Client Profile Modal ── */}
       {activeClient && (() => {
         const c = activeClient;
-        const clientDeals = deals.filter(d => d.client_id === c.id);
+        const clientDeals = deals.filter(d => d.client_id === c.id || (d.additional_contact_ids ?? []).includes(c.id));
         const taggedAgents = (c.assigned_agent_ids ?? []).map(aid => profiles.find(p => p.id === aid)).filter(Boolean) as Profile[];
         const ownerProfile = profiles.find(p => p.id === c.agent_id);
         const ownerName = ownerProfile ? `${ownerProfile.first_name} ${ownerProfile.last_name}` : profile!.id === c.agent_id ? `${profile!.first_name} ${profile!.last_name}` : '—';
@@ -14449,7 +14459,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           <span style={{ ...Object.fromEntries((TYPE_COLORS[d.type] || '').split(';').map(s => s.split(':'))), display: 'inline-block', padding: '2px 7px', borderRadius: 4, fontSize: 11, fontWeight: 600, flexShrink: 0 } as React.CSSProperties}>
                             {d.type.split(' ')[0]}
                           </span>
-                          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--k-111)', flex: 1 }}>{d.property || `${c.first_name}'s deal`}</span>
+                          <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--k-111)', flex: 1 }}>{d.property || `${c.first_name}'s deal`}{d.client_id !== c.id && <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> · with {d.client}</span>}</span>
                           <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, fontWeight: 600, ...({ 'Prospect': { background: 'var(--k-f3f4f6)', color: 'var(--k-6b7280)' }, 'Active': { background: 'var(--k-dbeafe)', color: 'var(--k-1e40af)' }, 'LOI': { background: '#f3e8ff', color: '#7e22ce' }, 'In Contract': { background: 'var(--k-fef3c7)', color: 'var(--k-92400e)' }, 'Closed': { background: 'var(--k-dcfce7)', color: 'var(--k-166534)' }, 'Lost': { background: 'var(--k-fee2e2)', color: 'var(--k-991b1b)' } }[d.stage] ?? {}) } as React.CSSProperties}>
                             {d.stage}
                           </span>
@@ -15595,7 +15605,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
           `${c.first_name} ${c.last_name} ${c.email} ${c.phone} ${c.business_name}`.toLowerCase().includes(q)
         ).slice(0, 5) : [];
         const dealResults = q.length >= 1 ? deals.filter(d =>
-          `${d.client} ${d.property} ${d.type}`.toLowerCase().includes(q)
+          `${d.client} ${d.property} ${d.type} ${extraNames(d)}`.toLowerCase().includes(q)
         ).slice(0, 4) : [];
         const campaignResults = q.length >= 1 ? campaigns.filter(c =>
           `${c.name} ${c.description}`.toLowerCase().includes(q)

@@ -142,7 +142,7 @@ async function autoDealFor(db: ReturnType<typeof adminClient>, contactId: string
       if (o.length === 1) found = o[0].id;
     }
     if (!found) {
-      const { data: own } = await db.from('crm_deals').select('id, stage').eq('client_id', contactId).limit(20);
+      const { data: own } = await db.from('crm_deals').select('id, stage').or(`client_id.eq.${contactId},additional_contact_ids.cs.{${contactId}}`).limit(20);
       const o = open(own as Array<{ id: string; stage: string | null }> | null);
       if (o.length === 1) found = o[0].id;
     }

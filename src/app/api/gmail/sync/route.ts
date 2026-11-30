@@ -135,11 +135,17 @@ export async function POST(req: NextRequest) {
     if (dealId) {
       const deal = await assertOwnsResource('crm_deals', dealId, ctx, { ownerColumns: ['agent_id'], requireOwner: false });
       if (!deal) return forbidden('You do not have access to this deal');
-      const { data: d } = await adminClient().from('crm_deals').select('client_email, client_id, listing_id').eq('id', dealId).maybeSingle();
+      const { data: d } = await adminClient().from('crm_deals').select('client_email, client_id, listing_id, additional_contact_ids, business_unit').eq('id', dealId).maybeSingle();
       knownEmails = emailsOf(d?.client_email);
       if (d?.client_id) {
         const { data: c } = await adminClient().from('crm_clients').select('email, extra_emails').eq('id', d.client_id).maybeSingle();
         knownEmails.push(...emailsOf(c?.email), ...emailsOf(c?.extra_emails));
+      }
+      // Additional contacts added to the deal itself. First in line, ahead of the property folder's people.
+      const addl = ((d?.additional_contact_ids ?? []) as string[]).slice(0, 10);
+      if (addl.length) {
+        const { data: ac } = await adminClient().from('crm_clients').select('email, extra_emails').in('id', addl).eq('business_unit', d!.business_unit);
+        for (const c of ac ?? []) extraDealEmails.push(...emailsOf(c.email), ...emailsOf(c.extra_emails));
       }
       // Everyone else on the deal: the contacts linked to its property folder (owner, landlord, attorney, lender…).
       // They are searched too, so the Email Log is the whole deal and not just one person's thread.

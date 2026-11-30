@@ -167,6 +167,8 @@ export interface DealHeaderProps {
   onDelete: () => void;
   onCopyLink: () => void;
   onOpenContact?: () => void;
+  /** Names of the deal's additional contacts, listed under the main one. */
+  alsoNames?: string[];
   /** The app's own call control (number picker + text), rendered in place of a plain tel: link. */
   callSlot?: React.ReactNode;
   onText?: () => void;
@@ -222,6 +224,7 @@ export function DealHeader(p: DealHeaderProps) {
               <StageChip stage={deal.stage} />
               <span style={{ ...p.typeStyle, display: 'inline-block', padding: '2px 9px', borderRadius: 999, fontSize: 11.5, fontWeight: 700 }}>{deal.type}</span>
             </div>
+            {!!p.alsoNames?.length && <div style={{ marginTop: 2, fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,.85)' }}>+ {p.alsoNames.join(', ')}</div>}
             <div style={{ display: p.compact ? 'none' : 'flex', alignItems: 'center', gap: 14, marginTop: 8, flexWrap: 'wrap', fontSize: 13, color: 'rgba(255,255,255,.7)' }}>
               {deal.property && <span style={{ maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{deal.property}</span>}
               {deal.value > 0 && <span style={{ color: '#e8c477', fontWeight: 700 }}>{p.valueLabel}</span>}

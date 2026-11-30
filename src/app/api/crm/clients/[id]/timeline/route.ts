@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound, hiddenDealIds } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, hiddenDealIds, excludeHiddenDeals } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { canSeeVisitorActivity, isVisitorNote } from '@/lib/visitor-privacy';
 
@@ -18,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     supabase.from('crm_activity').select('id,type,notes,created_at,agent:crm_profiles(first_name,last_name)').eq('client_id', id).order('created_at', { ascending: false }).limit(50),
     supabase.from('crm_campaign_enrollments').select('id,active,enrolled_at,campaign:crm_campaigns(name)').eq('client_id', id).order('enrolled_at', { ascending: false }),
     supabase.from('crm_action_plan_enrollments').select('id,active,created_at,plan:crm_action_plans(name)').eq('client_id', id).order('created_at', { ascending: false }),
-    supabase.from('crm_deals').select('id,stage,property,created_at,last_touch').eq('client_id', id).order('created_at', { ascending: false }),
+    excludeHiddenDeals(supabase.from('crm_deals').select('id,stage,property,created_at,last_touch').or(`client_id.eq.${id},additional_contact_ids.cs.{${id}}`), await hiddenDealIds(ctx), 'id').order('created_at', { ascending: false }),
     supabase.from('email_lead_imports').select('id,raw_subject,raw_from,parsed_source,created_at').eq('client_id', id).order('created_at', { ascending: false }),
   ]);
 

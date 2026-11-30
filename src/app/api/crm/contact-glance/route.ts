@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   if (!(await assertOwnsResource('crm_clients', clientId, ctx))) return notFound('Contact not found');
 
   const db = adminClient();
-  let dq = db.from('crm_deals').select('id, property, stage, type, last_touch, agent_id, assigned_agent_ids').eq('client_id', clientId);
+  let dq = db.from('crm_deals').select('id, property, stage, type, last_touch, agent_id, assigned_agent_ids').or(`client_id.eq.${clientId},additional_contact_ids.cs.{${clientId}}`);
   let tq = db.from('crm_tasks').select('id, title, due_date, status, deal_id, agent_id, assigned_to').eq('client_id', clientId).neq('status', 'done').is('completed_at', null);   // was neq('status','completed') — a value the table never holds, so finished tasks showed as upcoming
   if (!isAdminRole(ctx.role)) { dq = dq.eq('business_unit', ctx.businessUnit); tq = tq.eq('business_unit', ctx.businessUnit).or(ownTasksFilter(ctx.userId)); }   // an agent sees only their own tasks on the contact
   const [hidden, deals, tasks, acts] = await Promise.all([
