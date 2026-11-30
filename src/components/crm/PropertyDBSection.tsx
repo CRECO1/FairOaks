@@ -10,7 +10,7 @@ import {
 import { usePropertyShortlist } from '@/lib/use-property-shortlist';
 import StarButton from '@/components/crm/StarButton';
 
-const PropertyMap = dynamic(() => import('./PropertyMap'), {
+const PropertyAerialMap = dynamic(() => import('./PropertyAerialMap'), {
   ssr: false,
   loading: () => <div style={{ padding: 60, textAlign: 'center', color: 'var(--k-9ca3af)' }}>Loading map…</div>,
 });
@@ -398,7 +398,8 @@ export default function PropertyDBSection({ businessUnit, authToken, onToast, on
           .pd-card{border-radius:20px!important;box-shadow:0 1px 2px rgba(0,0,0,.05),0 8px 18px rgba(0,0,0,.06)!important}}
         @media (prefers-reduced-motion:reduce){.pd-sum{animation:none}}
       `}</style>
-      {!loading && properties.length > 0 && (
+      {/* The map gets the screen to itself: the summary tiles step aside in Map view. */}
+      {!loading && properties.length > 0 && view !== 'map' && (
         <div className="pd-sumrow">
           {[
             { label: 'In the database', n: properties.length, sub: 'properties', dot: '#c9922c' },
@@ -500,7 +501,7 @@ export default function PropertyDBSection({ businessUnit, authToken, onToast, on
             </button>
           </>
         )}
-        {!isMobile && !loading && filtered.length > 0 && (
+        {!isMobile && !loading && filtered.length > 0 && view !== 'map' && (
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--k-9ca3af)', fontWeight: 600 }}>
             Sort
             <select value={sort.key} onChange={e => setSort({ key: e.target.value, dir: e.target.value === 'updated' || e.target.value === 'size' ? -1 : 1 })}
@@ -801,12 +802,8 @@ export default function PropertyDBSection({ businessUnit, authToken, onToast, on
       )}
 
       {view === 'map' && !loading && (
-        <div>
-          <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', marginBottom: 10 }}>
-            {filtered.filter(p => p.latitude != null && p.longitude != null).length} of {filtered.length} shown — properties without a geocoded address aren’t on the map yet. Click a pin for details.
-          </div>
-          <PropertyMap properties={sorted} starred={shortlist} onSelect={(p) => setActive(p as Property)} />
-        </div>
+        <PropertyAerialMap properties={sorted} starred={shortlist} onToggleStar={toggleStar} onOpen={p => setActive(p as Property)}
+          businessUnit={businessUnit} authToken={authToken} onToast={onToast} isMobile={isMobile} modalOpen={!!active || showAdd} />
       )}
 
       {active && <DetailModal p={active} allProperties={properties} onOpenProperty={setActive} onClose={() => setActive(null)} isMobile={isMobile}

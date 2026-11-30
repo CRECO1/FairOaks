@@ -95,6 +95,11 @@ export async function POST(req: NextRequest) {
     email: str(body.email),
     phone: str(body.phone),
     cell_phone: str(body.cell_phone),
+    // Street address, so a tenant saved from the property map is found at that building again.
+    address: str(body.address),
+    city: str(body.city),
+    state: str(body.state),
+    zip: str(body.zip),
   };
   for (const [k, v] of Object.entries(optional)) if (v !== null) rec[k] = v;
 
