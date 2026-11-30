@@ -21,6 +21,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import { createClient } from '@/lib/supabase/client';
+import { moveRowKeyDown, moveRowTr } from '@/lib/collab/table-rows';
 import { acquireDoc, releaseDoc, type CollabHandle } from '@/lib/collab/doc-registry';
 import type { CollabStatus } from '@/lib/collab/supabase-yjs-provider';
 import type { DriveComment, DriveDoc } from '@/lib/drive-types';
@@ -366,28 +367,40 @@ function DocWorkspace({ doc, initialState, authToken, user, isMobile, onClose, o
   );
 }
 
+const moveRow = (editor: Editor, dir: -1 | 1) => { const tr = moveRowTr(editor.state, dir); if (tr) editor.view.dispatch(tr); editor.view.focus(); return !!tr; };
+/** Add an empty row under the cursor's row and move the cursor into it, ready to type. */
+const addRowAndType = (editor: Editor) => {
+  const { $from } = editor.state.selection;
+  let d = $from.depth;
+  while (d > 0 && $from.node(d).type.name !== 'tableRow') d--;
+  if (d === 0) return;
+  const end = $from.after(d);
+  if (editor.chain().focus().addRowAfter().run()) editor.commands.setTextSelection(end + 3); // row → cell → paragraph
+};
+const HOVER_W = 4 * 22 + 3 * 3, TOUCH_W = 4 * 32 + 3 * 6;
+
 /**
- * A small ✕ that appears at the end of a table row while the pointer rests on it, so a line that doesn't fit (a lease LOI with a term that
- * doesn't apply) goes in one click. Header rows and one-row tables are left alone; Undo (Ctrl/⌘+Z) brings a row back.
- * On a touch screen (no hover) the ✕ follows the row the cursor is in instead: tap into a line, tap the ✕.
+ * Small ▲ ▼ ＋ ✕ buttons that appear at the end of a table row while the pointer rests on it: move a term up or down (a lease LOI reordered
+ * for this tenant), add an empty line under it, or drop one that doesn't apply. Header rows are left alone; Undo (Ctrl/⌘+Z) reverses any of them.
+ * On a touch screen (no hover) the buttons follow the row the cursor is in instead: tap into a line, then tap a button.
  */
-function RowDeleter({ editor, disabled, touch }: { editor: Editor | null; disabled?: boolean; touch?: boolean }) {
+function RowTools({ editor, disabled, touch }: { editor: Editor | null; disabled?: boolean; touch?: boolean }) {
   const [at, setAt] = useState<{ top: number; left: number; row: HTMLElement } | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     if (!editor || disabled) { setAt(null); return; }
     const dom = editor.view.dom as HTMLElement;
     if (touch) {
-      // The row the cursor is in (a data row of a table with at least two rows), with the ✕ inside its right end.
+      // The data row the cursor is in, with the buttons just under its right end (so they don't cover what is being typed).
       const place = () => {
         try {
           if (!editor.isEditable || !editor.isActive('table')) { setAt(null); return; }
           const n = editor.view.domAtPos(editor.state.selection.from).node;
           const row = ((n.nodeType === 1 ? n : n.parentElement) as HTMLElement | null)?.closest?.('tr') as HTMLElement | null;
-          if (!row || !dom.contains(row) || row.querySelector('th') || (row.parentElement?.children.length ?? 0) < 2) { setAt(null); return; }
+          if (!row || !dom.contains(row) || row.querySelector('th')) { setAt(null); return; }
           const r = row.getBoundingClientRect();
           if (r.bottom < 0 || r.top > window.innerHeight) { setAt(null); return; }
-          setAt({ top: r.top + r.height / 2 - 16, left: Math.max(4, Math.min(r.right - 38, window.innerWidth - 38)), row });
+          setAt({ top: r.bottom + 2, left: Math.max(4, Math.min(r.right - TOUCH_W, window.innerWidth - TOUCH_W - 4)), row });
         } catch { setAt(null); }
       };
       editor.on('selectionUpdate', place); editor.on('update', place); editor.on('blur', place);
@@ -399,10 +412,10 @@ function RowDeleter({ editor, disabled, touch }: { editor: Editor | null; disabl
     const hideSoon = () => { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setAt(null), 250); };
     const move = (e: MouseEvent) => {
       const row = (e.target as HTMLElement | null)?.closest?.('tr') as HTMLElement | null;
-      if (!row || !dom.contains(row) || !editor.isEditable || row.querySelector('th') || (row.parentElement?.children.length ?? 0) < 2) { hideSoon(); return; }
+      if (!row || !dom.contains(row) || !editor.isEditable || row.querySelector('th')) { hideSoon(); return; }
       keep();
       const r = row.getBoundingClientRect();
-      const left = r.right + 30 < window.innerWidth ? r.right + 6 : r.right - 26;
+      const left = r.right + HOVER_W + 8 < window.innerWidth ? r.right + 6 : r.right - HOVER_W - 4;
       setAt(prev => (prev && prev.row === row ? prev : { top: r.top + r.height / 2 - 11, left, row }));
     };
     const clear = () => setAt(null);
@@ -411,18 +424,35 @@ function RowDeleter({ editor, disabled, touch }: { editor: Editor | null; disabl
     return () => { dom.removeEventListener('mousemove', move); dom.removeEventListener('mouseleave', hideSoon); window.removeEventListener('scroll', clear, true); editor.off('update', clear); clearTimeout(hideTimer.current); };
   }, [editor, disabled, touch]);
   if (!editor || !at) return null;
-  const del = () => {
+  const rows = Array.from(at.row.parentElement?.children ?? []) as HTMLElement[];
+  const i = rows.indexOf(at.row);
+  const isData = (r?: HTMLElement) => !!r && !r.querySelector('th');
+  /** Put the cursor in this row, run the change, and (with a mouse) keep the buttons on the row it left the cursor in. */
+  const act = (run: () => void) => {
     const cell = at.row.querySelector('td,th');
     if (!cell) return;
-    const pos = editor.view.posAtDOM(cell, 0);
-    editor.chain().focus().setTextSelection(pos).deleteRow().run();
-    setAt(null);
+    editor.chain().focus().setTextSelection(editor.view.posAtDOM(cell, 0)).run();
+    run();
+    if (touch) return; // the selection listener re-places them
+    const n = editor.view.domAtPos(editor.state.selection.from).node;
+    const row = ((n.nodeType === 1 ? n : n.parentElement) as HTMLElement | null)?.closest?.('tr') as HTMLElement | null;
+    if (!row) { setAt(null); return; }
+    const r = row.getBoundingClientRect();
+    setAt({ top: r.top + r.height / 2 - 11, left: at.left, row });
   };
+  const size = touch ? 32 : 22;
+  const btn = (label: string, title: string, off: boolean, run: () => void, danger?: boolean) => (
+    <button type="button" aria-label={title} title={title} disabled={off} onMouseDown={e => e.preventDefault()} onClick={() => act(run)}
+      style={{ width: size, height: size, borderRadius: 16, border: `1px solid ${danger ? '#fca5a5' : '#d1d5db'}`, background: '#fff', color: danger ? '#dc2626' : '#374151', fontSize: touch ? 14 : 11, lineHeight: `${size - 2}px`, padding: 0, cursor: off ? 'default' : 'pointer', opacity: off ? 0.35 : 1, boxShadow: '0 1px 4px rgba(0,0,0,.18)' }}>{label}</button>
+  );
   return (
-    <button type="button" aria-label="Delete this row" title="Delete this row (Undo brings it back)"
-      onMouseEnter={() => clearTimeout(hideTimer.current)} onMouseLeave={() => { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setAt(null), 250); }}
-      onMouseDown={e => e.preventDefault()} onClick={del}
-      style={{ position: 'fixed', top: at.top, left: at.left, width: touch ? 32 : 22, height: touch ? 32 : 22, borderRadius: 16, border: '1px solid #fca5a5', background: '#fff', color: '#dc2626', fontSize: touch ? 15 : 12, lineHeight: touch ? '30px' : '20px', padding: 0, cursor: 'pointer', boxShadow: '0 1px 4px rgba(0,0,0,.18)', zIndex: 30 }}>✕</button>
+    <div onMouseEnter={() => clearTimeout(hideTimer.current)} onMouseLeave={() => { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setAt(null), 250); }}
+      style={{ position: 'fixed', top: at.top, left: at.left, display: 'flex', gap: touch ? 6 : 3, zIndex: 30 }}>
+      {btn('▲', 'Move this row up (Alt+↑)', !isData(rows[i - 1]), () => moveRow(editor, -1))}
+      {btn('▼', 'Move this row down (Alt+↓)', !isData(rows[i + 1]), () => moveRow(editor, 1))}
+      {btn('＋', 'Add a row below', false, () => addRowAndType(editor))}
+      {btn('✕', 'Delete this row (Undo brings it back)', rows.length < 2, () => { editor.chain().focus().deleteRow().run(); setAt(null); }, true)}
+    </div>
   );
 }
 
@@ -448,6 +478,7 @@ function DocSurface({ handle, authToken, me, userId, isMobile, onEditor, onComme
     ],
     editorProps: {
       attributes: { class: 'drive-doc', spellcheck: 'true' },
+      handleKeyDown: moveRowKeyDown,
       handleClick: (_v, _pos, ev) => { if ((ev.target as HTMLElement | null)?.closest?.('.comment-hl')) clickRef.current(); return false; },
     },
   }, [handle.ydoc]);
@@ -473,7 +504,7 @@ function DocSurface({ handle, authToken, me, userId, isMobile, onEditor, onComme
         <div style={{ maxWidth: 816, margin: '0 auto', minHeight: isMobile ? '100%' : 1056, background: 'var(--k-fff)', boxShadow: isMobile ? 'none' : '0 1px 3px rgba(0,0,0,.12), 0 8px 24px rgba(0,0,0,.05)', borderRadius: isMobile ? 0 : 4, padding: isMobile ? '18px 16px 80px' : '56px 72px 80px' }}>
           {letterhead && <LetterheadHeader />}
           <EditorContent editor={editor} />
-          <RowDeleter editor={editor} disabled={suggesting} touch={isMobile} />
+          <RowTools editor={editor} disabled={suggesting} touch={isMobile} />
           <DocMention editor={editor} authToken={authToken} />
           {letterhead && <LetterheadFooter />}
         </div>
@@ -639,7 +670,10 @@ function Toolbar({ editor, isMobile, onComment, letterhead, onLetterhead, sugges
           <Pop className="sx-btn" title="Table" active={inTable} label={<><Ico n="table" /><span style={{ fontSize: 9 }}>▾</span></>}>
             {close => <>
               <Item disabled={inTable} onClick={() => { c().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); close(); }}>Insert a 3 × 3 table</Item>
+              <Item disabled={!inTable} onClick={() => { c().addRowBefore().run(); close(); }}>Add row above</Item>
               <Item disabled={!inTable} onClick={() => { c().addRowAfter().run(); close(); }}>Add row below</Item>
+              <Item disabled={!inTable || !moveRowTr(editor.state, -1)} onClick={() => { moveRow(editor, -1); close(); }}>Move row up</Item>
+              <Item disabled={!inTable || !moveRowTr(editor.state, 1)} onClick={() => { moveRow(editor, 1); close(); }}>Move row down</Item>
               <Item disabled={!inTable} onClick={() => { c().addColumnAfter().run(); close(); }}>Add column right</Item>
               <Item disabled={!inTable} onClick={() => { c().deleteRow().run(); close(); }}>Delete row</Item>
               <Item disabled={!inTable} onClick={() => { c().deleteColumn().run(); close(); }}>Delete column</Item>
