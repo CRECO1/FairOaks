@@ -132,6 +132,36 @@ export function sameBusiness(a: { name: string; suite: string }, b: { name: stri
   return !!a.suite && a.suite === b.suite && x[0] === y[0] && x[0].length >= 5 && !GENERIC.has(x[0]);
 }
 
+export interface Person { id: string; name: string; person: string; type: string; phone: string; suite: string }
+export interface Company { name: string; suite: string; people: Person[] }
+
+/**
+ * CRM contacts at one building, one entry per company and suite. Someone with no suite on file joins their
+ * company's suite when there is only one to join.
+ */
+export function groupByCompany(list: Person[]): Company[] {
+  // "Stream Realty Partners - Michael T. Kent, SIOR" is Stream Realty Partners: drop a tail that is the person.
+  const contacts = list.map(c => {
+    const m = c.name.match(/^(.+?)\s+[-–|]\s+(.+)$/);
+    const last = words(c.person.split(',')[0]).pop();
+    return m && last && words(m[2]).includes(last) ? { ...c, name: m[1] } : c;
+  });
+  const byName = new Map<string, Person[]>();
+  for (const c of contacts) {
+    const key = words(c.name).join('') || c.id;
+    byName.set(key, [...(byName.get(key) ?? []), c]);
+  }
+  const out: Company[] = [];
+  for (const people of byName.values()) {
+    const suites = [...new Set(people.map(p => p.suite).filter(Boolean))];
+    for (const suite of suites.length > 1 ? [...suites, ''] : [suites[0] ?? '']) {
+      const here = suites.length > 1 ? people.filter(p => p.suite === suite) : people;
+      if (here.length) out.push({ name: here[0].name, suite, people: here });
+    }
+  }
+  return out;
+}
+
 /** Plain words for a NAICS code (first two digits), so an agent sees "Restaurant" not "722511". */
 export function naicsLabel(code?: string | null): string {
   const c = (code || '').trim();

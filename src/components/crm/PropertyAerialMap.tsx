@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Map as LeafletMap, LayerGroup, CircleMarker, TileLayer } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { toBuildings, sameBusiness, type Building, type MappableProperty } from '@/lib/property-map/buildings';
+import { toBuildings, sameBusiness, groupByCompany, type Building, type MappableProperty } from '@/lib/property-map/buildings';
 import { brokerPhone } from '@/lib/property-filters';
 import StarButton from '@/components/crm/StarButton';
 
@@ -334,6 +334,7 @@ function BuildingPanel({ building, businessUnit, authToken, onToast, onOpen, sta
   const [deviceOnly, setDeviceOnly] = useState(false);
   const [showGone, setShowGone] = useState(false);
   const [showAll, setShowAll] = useState(false);
+  const [openCompany, setOpenCompany] = useState('');
   const [name, setName] = useState('');
   const [suite, setSuite] = useState('');
   const [savedNames, setSavedNames] = useState<Set<string>>(new Set());
@@ -411,9 +412,13 @@ function BuildingPanel({ building, businessUnit, authToken, onToast, onOpen, sta
     // A business already in Contacts is shown once, as the CRM contact.
     const known = (x: { name: string; suite: string }) => roster.contacts.some(c => sameBusiness(c, x));
     return [
-      ...roster.contacts.map(c => ({ source: 'crm' as const, name: c.name, suite: c.suite, detail: [c.type, c.person].filter(Boolean).join(' · '), phone: c.phone, gone: false })),
-      ...edits.filter(e => !e.hidden && !known(e)).map(e => ({ source: 'added' as const, name: e.name, suite: e.suite, detail: 'Added by an agent', phone: '', gone: false })),
-      ...roster.permits.filter(p => !known(p)).map(p => ({ source: 'state' as const, name: p.name, suite: p.suite, detail: [p.kind, p.since ? `since ${p.since}` : ''].filter(Boolean).join(' · '), phone: '', gone: gone.has(`${p.name}|${p.suite}`) })),
+      ...groupByCompany(roster.contacts).map(g => {
+        const one = g.people.length === 1 ? g.people[0] : null;
+        const types = [...new Set(g.people.map(p => p.type).filter(Boolean))].join(', ');
+        return { source: 'crm' as const, name: g.name, suite: g.suite, detail: one ? [one.type, one.person].filter(Boolean).join(' · ') : types, phone: one?.phone ?? '', gone: false, people: one ? undefined : g.people };
+      }),
+      ...edits.filter(e => !e.hidden && !known(e)).map(e => ({ source: 'added' as const, name: e.name, suite: e.suite, detail: 'Added by an agent', phone: '', gone: false, people: undefined })),
+      ...roster.permits.filter(p => !known(p)).map(p => ({ source: 'state' as const, name: p.name, suite: p.suite, detail: [p.kind, p.since ? `since ${p.since}` : ''].filter(Boolean).join(' · '), phone: '', gone: gone.has(`${p.name}|${p.suite}`), people: undefined })),
     ];
   }, [roster, edits]);
   const present = rows.filter(r => !r.gone);
@@ -454,8 +459,12 @@ function BuildingPanel({ building, businessUnit, authToken, onToast, onOpen, sta
             {roster.searchable === false ? 'This record has no street number, so tenants cannot be matched.' : 'No businesses found at this address.'}
           </div>
         )}
-        {shown.map(r => (
-          <div key={`${r.source}|${r.name}|${r.suite}`} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid var(--k-f3f4f6)', opacity: r.gone ? .5 : 1 }}>
+        {shown.map(r => {
+          const rowKey = `${r.source}|${r.name}|${r.suite}`;
+          const open = openCompany === rowKey;
+          return (
+          <React.Fragment key={rowKey}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '7px 0', borderBottom: '1px solid var(--k-f3f4f6)', opacity: r.gone ? .5 : 1 }}>
             <span style={{ width: 38, flexShrink: 0, fontSize: 12, fontWeight: 700, color: 'var(--k-9ca3af)' }}>{r.suite || '—'}</span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--k-1a1a1a)', textDecoration: r.gone ? 'line-through' : 'none' }}>{r.name}</div>
@@ -464,6 +473,7 @@ function BuildingPanel({ building, businessUnit, authToken, onToast, onOpen, sta
               </div>
             </div>
             {r.phone && <a style={btn} href={`tel:${r.phone}`}>Call</a>}
+            {r.people && <button style={btn} aria-expanded={open} onClick={() => setOpenCompany(open ? '' : rowKey)}>{r.people.length} people {open ? '▴' : '▾'}</button>}
             {r.source !== 'crm' && !r.gone && (savedNames.has(r.name)
               ? <span style={{ fontSize: 12, color: 'var(--k-15803d)', fontWeight: 700 }}>Saved</span>
               : <button style={btn} disabled={busy === r.name} onClick={() => saveContact(r)} title="Save to Contacts as a tenant">＋ Contact</button>)}
@@ -472,7 +482,17 @@ function BuildingPanel({ building, businessUnit, authToken, onToast, onOpen, sta
               : <button style={btn} aria-label={`Mark ${r.name} as no longer there`} title="No longer there" onClick={() => saveEdit({ name: r.name, suite: r.suite, hidden: true })}>✕</button>)}
             {r.source === 'added' && <button style={btn} aria-label={`Remove ${r.name}`} title="Remove" onClick={() => saveEdit({ name: r.name, suite: r.suite, hidden: false }, true)}>✕</button>}
           </div>
-        ))}
+          {open && r.people?.map(p => (
+            <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '5px 0 5px 46px', borderBottom: '1px solid var(--k-f3f4f6)' }}>
+              <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: 'var(--k-374151)' }}>
+                {p.person || p.name}{p.type && <span style={{ color: 'var(--k-9ca3af)' }}> · {p.type}</span>}
+              </div>
+              {p.phone ? <a style={btn} href={`tel:${p.phone}`}>Call</a> : <span style={{ fontSize: 11.5, color: 'var(--k-9ca3af)' }}>No phone</span>}
+            </div>
+          ))}
+          </React.Fragment>
+          );
+        })}
         {!showGone && present.length > SHORT && (
           <button style={{ ...btn, width: '100%', justifyContent: 'center', marginTop: 8 }} onClick={() => setShowAll(s => !s)}>
             {showAll ? 'Show fewer' : `Show all ${present.length}`}

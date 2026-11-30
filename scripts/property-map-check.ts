@@ -1,7 +1,7 @@
 // Offline checks for the property map's address matching. Run: node_modules/.bin/tsx scripts/property-map-check.ts
 import assert from 'node:assert/strict';
 import { pickPoint } from '../src/lib/property-map/locate';
-import { parseStreet, sameStreet, suiteOfAddress, toBuildings, naicsLabel, sameBusiness } from '../src/lib/property-map/buildings';
+import { parseStreet, sameStreet, suiteOfAddress, toBuildings, naicsLabel, sameBusiness, groupByCompany } from '../src/lib/property-map/buildings';
 
 let n = 0;
 const ok = (v: unknown, msg: string) => { assert.ok(v, msg); n++; };
@@ -51,5 +51,18 @@ ok(pickPoint([{ lat: 29.5, lng: -98.4 }, { lat: 29.6, lng: -98.4 }], null) === n
 ok(pickPoint([], near) === null, 'no points');
 
 same('18756 Stone Oak Pky', '18756 STONE OAK PKWY');
+
+const who = (id: string, name: string, suite = '') => ({ id, name, suite, person: id, type: 'Agent', phone: '' });
+const g = groupByCompany([who('1', 'Stream Realty Partners', '102'), who('2', 'Stream Realty Partners LLC', '102'), who('3', 'Stream Realty Partners'), who('4', 'Partners Real Estate', '510')]);
+ok(g.length === 2 && g[0].people.length === 3 && g[0].suite === '102', 'one company, one row');
+const two = groupByCompany([who('1', 'Acme', '1'), who('2', 'Acme', '2'), who('3', 'Acme')]);
+ok(two.length === 3, 'different suites stay apart');
+
+const tail = groupByCompany([
+  { ...who('1', 'Stream Realty Partners', '102') },
+  { ...who('2', 'Stream Realty Partners - Michael T. Kent, SIOR'), person: 'Michael T. Kent' },
+  { ...who('3', 'Smith - Jones Roofing'), person: 'Ana Lee' },
+]);
+ok(tail.length === 2 && tail[0].people.length === 2, 'name after a dash is dropped only when it is the person');
 
 console.log(`property-map checks: ${n} passed`);
