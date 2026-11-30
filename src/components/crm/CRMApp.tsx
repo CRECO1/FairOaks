@@ -14,7 +14,7 @@ import MfaSettings from './MfaSettings';
 import SettingsPage from './SettingsPage';
 import { needsSecondFactor, hasVerifiedFactor } from '@/lib/mfa';
 import { CRM_TOKENS_CSS } from '@/components/crm/crm-tokens-css';
-import { isDone } from '@/lib/tasks-view';
+import { addDaysYmd, isDone } from '@/lib/tasks-view';
 import { readWithRetry } from '@/lib/retry-read';
 import ComposeDock, { type ComposeRequest } from './ComposeDock';
 import EmailsSection, { type EmailsTab } from './EmailsSection';
@@ -3702,8 +3702,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         const baseTitle = disposition === 'no_answer' ? 'Call back — no answer' : disposition === 'voicemail' ? 'Follow up — left voicemail' : 'Follow up';
         // Carry the property/subject into the follow-up when there's no contact to anchor it.
         const nextTitle = task.client_id ? baseTitle : `${baseTitle} — ${(task.title || '').replace(/^🏢\s*/, '').slice(0, 90)}`;
-        const d = new Date(); d.setDate(d.getDate() + addDays);
-        const nextDue = d.toISOString().slice(0, 10);
+        const nextDue = addDaysYmd(addDays);
         const { data: nt, error: ntErr } = await supabase.from('crm_tasks').insert([{
           client_id: task.client_id,
           // Keep the follow-up in the SAME agent's queue (an admin may be working someone else's calls).

@@ -22,7 +22,7 @@ export default function CallbackTimeMenu({ onPick, onClose, busy }: Props) {
   const [time, setTime] = useState('09:00');
   const presets = useMemo(() => callbackPresets(), []);
   const today = chicagoToday();
-  const maxDate = useMemo(() => new Date(Date.now() + MAX_DAYS_AHEAD * 86_400_000).toISOString().slice(0, 10), []);
+  const maxDate = useMemo(() => chicagoToday(new Date(Date.now() + MAX_DAYS_AHEAD * 86_400_000)), []);
 
   useEffect(() => {
     const down = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };

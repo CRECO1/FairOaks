@@ -9,6 +9,7 @@ import Skeleton from '@/components/crm/Skeleton';
 import MatchEmailModal from '@/components/crm/MatchEmailModal';
 import { criteriaFromRow, describeCriteria, displayName, hasCriteria as hasNeed, matchProperties, MATCH_COLUMNS, possessive, propertyLine, propertyTitle, sourceLabel, type DealType, type Fit, type MatchProperty, type NeedCriteria } from '@/lib/matchmaker/match';
 import { summarizeExtraction, type ExtractedSearch } from '@/lib/matchmaker/extract';
+import { todayYmd } from '@/lib/tasks-view';
 
 const GROUP_STEP = 12;     // listings shown per fit group before "Show more"
 const PEOPLE_SHOWN = 150;  // people listed at once; the heading always reports the true total
@@ -333,7 +334,7 @@ export default function MatchmakerSection({ businessUnit, onToast, currentUserId
     ].filter(Boolean).join('\n');
     const { error } = await supabase.from('crm_tasks').insert([{
       client_id: sel.id, agent_id: sel.agent_id || currentUserId || null, type: 'call',
-      title: title.slice(0, 200), notes, due_date: new Date().toISOString().slice(0, 10),
+      title: title.slice(0, 200), notes, due_date: todayYmd(),
       status: 'open', priority: 'normal', business_unit: businessUnit,
     }]);
     if (error) { onToast('Could not add call'); return; }

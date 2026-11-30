@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Modal } from './SheetParts';
+import { addDaysYmd } from '@/lib/tasks-view';
 
 /**
  * "Send rows to the CRM": turns the selected rows of a sheet (a tenant list, a call tracker) into CRM contacts and, if asked, a call task
@@ -40,7 +41,7 @@ export default function SendToCrmDialog({ text, rows, ncols, authToken, onClose,
     return m;
   });
   const [task, setTask] = useState(true);
-  const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const tomorrow = addDaysYmd(1);
   const [due, setDue] = useState(tomorrow);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
