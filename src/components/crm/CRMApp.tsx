@@ -1135,6 +1135,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [clients, setClients] = useState<Client[]>([]);
   const [selectedClientIds, setSelectedClientIds] = useState<Set<string>>(new Set());
   const [showDealAgentPicker, setShowDealAgentPicker] = useState(false);
+  const [clientAgentPickerFor, setClientAgentPickerFor] = useState<string | null>(null);
+  const [clientAgentSaving, setClientAgentSaving] = useState(false);
   const [activeClient, setActiveClient] = useState<Client | null>(null);
   const [secureAutoOpen, setSecureAutoOpen] = useState<string | null>(null);   // contact id whose card should open with the secure-request form ready
   useEffect(() => { if (!activeClient) setSecureAutoOpen(null); }, [activeClient]);   // closing the card drops a request nobody used
@@ -4610,6 +4612,25 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     const label = agentP ? `${agentP.first_name} ${agentP.last_name}` : 'Agent';
     showToast(updated.includes(agentId) ? `${label} added to deal` : `${label} removed from deal`);
     if (updated.includes(agentId)) notifyTeammatesApi('deal', dealId, [agentId], 'assignment');
+  }
+
+  // Add or remove a teammate on a contact. The owner stays the owner.
+  async function toggleClientAgentTag(c: Client, agentId: string) {
+    if (clientAgentSaving) return;
+    setClientAgentSaving(true);
+    const current = c.assigned_agent_ids ?? [];
+    const adding = !current.includes(agentId);
+    const updated = adding ? [...current, agentId] : current.filter(id => id !== agentId);
+    // .select() so a save the database silently refuses (no rows touched) is not reported as done.
+    const { data, error } = await supabase.from('crm_clients').update({ assigned_agent_ids: updated }).eq('id', c.id).select('id');
+    setClientAgentSaving(false);
+    if (error || !data?.length) { showToast(error ? 'Error: ' + error.message : 'Could not change the agents on this contact'); return; }
+    setClients(prev => prev.map(x => (x.id === c.id ? { ...x, assigned_agent_ids: updated } : x)));
+    setActiveClient(prev => (prev && prev.id === c.id ? { ...prev, assigned_agent_ids: updated } : prev));
+    const agentP = profiles.find(p => p.id === agentId);
+    const label = agentP ? `${agentP.first_name} ${agentP.last_name}` : 'Agent';
+    showToast(adding ? `${label} added to contact` : `${label} removed from contact`);
+    if (adding) notifyTeammatesApi('contact', c.id, [agentId], 'assignment');
   }
 
   // ── Client Import ─────────────────────────────────────────────────────────────
@@ -14358,7 +14379,19 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 {/* Tagged Agents */}
                 <PhoneFold label="Tagged Agents" hint={taggedAgents.length ? taggedAgents.map(a => a.first_name).join(', ') : 'none'} isMobile={isMobile}>
                 <div>
-                  <div style={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600, marginBottom: 8 }}>Tagged Agents</div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600 }}>Tagged Agents</div>
+                    {/* A held lead is hidden from everyone but the broker, so tagging someone would show them nothing. */}
+                    {(isAdmin || c.agent_id === profile!.id) && !c.lead_hold && (
+                      <button type="button"
+                        aria-expanded={clientAgentPickerFor === c.id}
+                        onClick={() => setClientAgentPickerFor(v => (v === c.id ? null : c.id))}
+                        style={{ fontSize: 12, padding: isMobile ? '8px 14px' : '3px 10px', borderRadius: 20, border: '1px dashed var(--k-d1d5db)', background: 'none', color: 'var(--k-6b7280)', cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>
+                        {clientAgentPickerFor === c.id ? 'Done' : '＋ Tag Agent'}
+                      </button>
+                    )}
+                  </div>
+                  {c.lead_hold && <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', marginBottom: 8 }}>Release or assign this lead before tagging agents.</div>}
                   {taggedAgents.length === 0 ? (
                     <div style={{ fontSize: 14, color: 'var(--k-9ca3af)', fontStyle: 'italic' }}>No agents tagged</div>
                   ) : (
@@ -14371,6 +14404,24 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           <span style={{ fontSize: 13, fontWeight: 500, color: 'var(--k-374151)' }}>{a.first_name} {a.last_name}</span>
                         </div>
                       ))}
+                    </div>
+                  )}
+                  {/* Listed in the card itself, not a floating menu, so the scrolling card can't clip it. */}
+                  {clientAgentPickerFor === c.id && !c.lead_hold && (
+                    <div style={{ marginTop: 10, border: '1px solid var(--k-e5e7eb)', borderRadius: 8, overflow: 'hidden' }}>
+                      {profiles.filter(p => p.id !== c.agent_id && (!p.business_unit || p.business_unit === c.business_unit)).map(p => {
+                        const isTagged = (c.assigned_agent_ids ?? []).includes(p.id);
+                        return (
+                          <button key={p.id} type="button"
+                            aria-pressed={isTagged}
+                            disabled={clientAgentSaving}
+                            onClick={() => toggleClientAgentTag(c, p.id)}
+                            style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 12px', background: isTagged ? 'var(--k-f0fdf4)' : 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: 'var(--k-111)', textAlign: 'left', fontFamily: "'DM Sans',sans-serif" }}>
+                            <span style={{ flex: 1 }}>{p.first_name} {p.last_name}</span>
+                            <span style={{ fontSize: 12, color: isTagged ? 'var(--k-16a34a)' : 'var(--k-9ca3af)', fontWeight: 600 }}>{isTagged ? '✓ Tagged' : 'Add'}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
