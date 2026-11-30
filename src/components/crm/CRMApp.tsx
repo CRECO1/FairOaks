@@ -2317,6 +2317,14 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       setTimeout(() => window.dispatchEvent(new CustomEvent('crm:open-drive-doc', { detail: { id: deepDoc } })), 900);
       window.history.replaceState({}, '', '/crm');
     }
+    // Deep link to a My Drive folder: /crm/commercial?folder=<id>. Who may open it is still decided by the Drive API.
+    const deepFolder = params.get('folder');
+    if (deepFolder && /^[0-9a-f-]{36}$/i.test(deepFolder)) {
+      rememberView(`${businessUnit}:drive-folder`, deepFolder);
+      setPage('transaction-docs');
+      setTimeout(() => window.dispatchEvent(new CustomEvent('crm:open-drive-folder', { detail: { id: deepFolder } })), 900);
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
+    }
     if (params.get('gmail') === 'connected') {
       const connectedAccount = params.get('account');
       fetch(`/api/gmail/status?userId=${session.user.id}`, { headers: authHeader })

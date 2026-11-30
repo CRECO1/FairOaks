@@ -172,7 +172,7 @@ export default function DocsDrive({ deals = [], contacts = [], onSignDoc, busine
       setData(await api<DriveListing>(`/api/crm/drive?${qs}`));
     } catch (e) {
       const msg = (e as Error).message;
-      if (view === 'folder' && folderId && /not available/i.test(msg)) { setFolderId(null); rememberView(`${businessUnit}:drive-folder`, null); }
+      if (view === 'folder' && folderId && /not available/i.test(msg)) { setFolderId(null); rememberView(`${businessUnit}:drive-folder`, null); toastRef.current('That folder isn’t available to you. Ask its owner to share it.'); }
       else toastRef.current(msg || 'Could not load Docs');
       setData({ path: [], folder: null, folders: [], docs: [] });
     }
@@ -215,6 +215,12 @@ export default function DocsDrive({ deals = [], contacts = [], onSignDoc, busine
     const h = (e: Event) => { const id = (e as CustomEvent<{ id?: string }>).detail?.id; if (id) openDoc(id); };
     window.addEventListener('crm:open-drive-doc', h);
     return () => window.removeEventListener('crm:open-drive-doc', h);
+  }, []);
+  // A folder link (/crm/commercial?folder=<id>) was opened while My Drive was already on screen.
+  useEffect(() => {
+    const h = (e: Event) => { const id = (e as CustomEvent<{ id?: string }>).detail?.id; if (id) go(id); };
+    window.addEventListener('crm:open-drive-folder', h);
+    return () => window.removeEventListener('crm:open-drive-folder', h);
   }, []);
   // A document or form was changed in its own tab (renamed, saved, shared): reload what is on screen.
   useEffect(() => onDriveChanged(() => { void load(true); void loadTree(); }), [load, loadTree]);
@@ -973,6 +979,7 @@ export default function DocsDrive({ deals = [], contacts = [], onSignDoc, busine
               {dlg.kind === 'file' && <MenuBtn icon="↓" label="Download" isMobile={isMobile} onClick={() => { const d = dlg; setDlg(null); void downloadFile(d.item as DriveFile); }} />}
               <MenuBtn icon="⭐" label={isStar(dlg.kind, dlg.item) ? 'Remove from Starred' : 'Add to Starred'} isMobile={isMobile} onClick={() => { const d = dlg; setDlg(null); toggleStar(d.kind, d.item); }} />
               {dlg.kind === 'doc' && <MenuBtn icon="🔗" label="Copy link" isMobile={isMobile} onClick={() => { const id = dlg.item.id; setDlg(null); const url = `${window.location.origin}${driveDocPath(id, businessUnit)}`; navigator.clipboard.writeText(url).then(() => onToast('Link copied — anyone with access can open it'), () => onToast(url)); }} />}
+              {dlg.kind === 'folder' && <MenuBtn icon="🔗" label="Copy link" isMobile={isMobile} onClick={() => { const f = dlg.item as DriveFolder; setDlg(null); const url = `${window.location.origin}/crm/${businessUnit}?folder=${f.id}`; const msg = f.visibility === 'private' ? 'Link copied — only people this folder is shared with can open it' : 'Link copied — anyone on the team can open it'; navigator.clipboard.writeText(url).then(() => onToast(msg), () => window.prompt('Copy this folder link:', url)); }} />}
               <MenuBtn icon="✎" label="Rename" isMobile={isMobile} onClick={() => setDlg({ t: 'rename', kind: dlg.kind, item: dlg.item })} />
               {!(dlg.kind === 'doc' && (dlg.item as DriveDoc).is_template) && <>
                 <MenuBtn icon="📁" label="Move to…" isMobile={isMobile} onClick={() => setDlg({ t: 'move', kind: dlg.kind, item: dlg.item })} />
