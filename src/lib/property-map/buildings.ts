@@ -19,7 +19,7 @@ const DIRS: Record<string, string> = {
 // Words that END a street name. Whatever follows them is a suite, a town or noise.
 const TYPES = new Set([
   'ST', 'STREET', 'RD', 'ROAD', 'DR', 'DRIVE', 'AVE', 'AV', 'AVENUE', 'BLVD', 'BOULEVARD', 'LN', 'LANE', 'WAY', 'CT', 'COURT',
-  'CIR', 'CIRCLE', 'PKWY', 'PARKWAY', 'PL', 'PLACE', 'TRL', 'TRAIL', 'HWY', 'HIGHWAY', 'FWY', 'FREEWAY', 'LOOP', 'EXPY', 'PASS', 'RUN', 'SQ', 'PLZ', 'PLAZA', 'BEND', 'XING',
+  'CIR', 'CIRCLE', 'PKWY', 'PKY', 'PARKWAY', 'PL', 'PLACE', 'TRL', 'TRAIL', 'HWY', 'HIGHWAY', 'FWY', 'FREEWAY', 'LOOP', 'EXPY', 'PASS', 'RUN', 'SQ', 'PLZ', 'PLAZA', 'BEND', 'XING',
 ]);
 const UNIT_WORDS = new Set(['STE', 'SUITE', 'UNIT', 'BLDG', 'BUILDING', 'APT', 'NO', 'SPACE', 'SPC', 'RM', 'FL', 'FLOOR']);
 
@@ -29,7 +29,9 @@ function foldHighways(s: string): string {
     .replace(/\b(?:INTERSTATE(?: HIGHWAY)?|I\.?H\.?|I)[\s-]*(10|35|37|410|20|30|45)\b/g, ' IH$1 ')
     .replace(/\b(?:FARM[\s-]TO[\s-]MARKET(?: ROAD)?|F\.?M\.?)[\s-]*(\d+)\b/g, ' FM$1 ')
     .replace(/\b(?:STATE (?:HIGHWAY|HWY)|S\.?H\.?|TX|HWY|HIGHWAY|US(?: HIGHWAY| HWY)?)[\s-]*(\d+)\b/g, ' HWY$1 ')
-    .replace(/\bLOOP[\s-]*(\d+)\b/g, ' LOOP$1 ');
+    .replace(/\bLOOP[\s-]*(\d+)\b/g, ' LOOP$1 ')
+    // San Antonio's loops are written "Loop 410", "IH 410", "Interstate 410 Loop": one road.
+    .replace(/\b(?:IH|LOOP|HWY)(410|1604)\b(?:\s+LOOP\b)?/g, 'LOOP$1');
 }
 
 export function parseStreet(address?: string | null): Street | null {

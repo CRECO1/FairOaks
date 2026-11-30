@@ -1,5 +1,6 @@
 // Offline checks for the property map's address matching. Run: node_modules/.bin/tsx scripts/property-map-check.ts
 import assert from 'node:assert/strict';
+import { pickPoint } from '../src/lib/property-map/locate';
 import { parseStreet, sameStreet, suiteOfAddress, toBuildings, naicsLabel, sameBusiness } from '../src/lib/property-map/buildings';
 
 let n = 0;
@@ -38,5 +39,17 @@ ok(sameBusiness(at('Acme Roofing LLC'), at('ACME ROOFING, INC.')), 'same name');
 ok(!sameBusiness(at('Buildingstars Cleaning', '100'), at('BUILDINGSTARS OPERATIONS', '200')), 'other suite');
 ok(!sameBusiness(at('Texas Oncology', '5'), at('TEXAS CRITTER EVICTORS', '5')), 'generic first word');
 ok(!sameBusiness(at('Regus Management', '100'), at('GATORDUMPSTERS', '100')), 'same suite, different business');
+
+same('151 NE Interstate 410 Loop', '151 NE LOOP 410');
+same('40 NE Loop 410', '40 NE IH 410');
+diff('100 NE Loop 410', '100 NW LOOP 410');
+const near = { lat: 29.52, lng: -98.49 };
+const p1 = pickPoint([{ lat: 29.519, lng: -98.4906 }, { lat: 29.5191, lng: -98.4906 }, { lat: 29.54, lng: -98.5 }], near);
+ok(p1 && Math.abs(p1.lat - 29.51905) < 1e-6, 'nearest group wins');
+ok(pickPoint([{ lat: 29.9, lng: -98.49 }], near) === null, 'too far from the current pin');
+ok(pickPoint([{ lat: 29.5, lng: -98.4 }, { lat: 29.6, lng: -98.4 }], null) === null, 'two places, no pin: ambiguous');
+ok(pickPoint([], near) === null, 'no points');
+
+same('18756 Stone Oak Pky', '18756 STONE OAK PKWY');
 
 console.log(`property-map checks: ${n} passed`);

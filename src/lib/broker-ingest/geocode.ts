@@ -1,12 +1,14 @@
 /**
  * Geocode Property DB rows that have an address but no lat/lng yet, so they
- * appear on the Property DB map. Free geocoders, no API key:
+ * appear on the Property DB map. Free sources, no API key:
+ *   0. State of Texas address points (on the building; see property-map/locate)
  *   1. US Census one-line geocoder (fast, US-only)
  *   2. OpenStreetMap Nominatim (fallback, rate-limited to ~1/sec)
  * Writes crm_prospective_properties.latitude/longitude via the Supabase REST API.
  */
 
 import { buildQueries, cleanAddress, median, plausible } from './geocode-util';
+import { locate } from '../property-map/locate';
 
 const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL ?? '').trim();
 
@@ -94,8 +96,13 @@ export async function geocodeMissing(limit = 25): Promise<{ geocoded: number; fa
     const { census: cq, fallback } = buildQueries(row);
     if (!cleanAddress(row.address)) { failed++; continue; }
     const centre = centres.get((row.city || '').trim().toLowerCase()) ?? null;
-    let g = cq ? await census(cq) : null;
+    let g: { lat: number; lng: number } | null = await locate(row, null).catch(() => null);
     if (g && !plausible(g, centre)) g = null;
+    // A road-interpolated match is nudged onto the building when the state knows the address.
+    if (!g && cq) {
+      const c = await census(cq);
+      if (c && plausible(c, centre)) g = (await locate(row, c).catch(() => null)) ?? c;
+    }
     if (!g && fallback) {
       await sleep(1100);
       g = await nominatim(fallback);
