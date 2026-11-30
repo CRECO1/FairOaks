@@ -377,21 +377,40 @@ const addRowAndType = (editor: Editor) => {
   const end = $from.after(d);
   if (editor.chain().focus().addRowAfter().run()) editor.commands.setTextSelection(end + 3); // row → cell → paragraph
 };
-const HOVER_W = 4 * 22 + 3 * 3, TOUCH_W = 4 * 32 + 3 * 6;
+
+/** Line icons for the row toolbar (drawn here so they match each other at any size). */
+const ROW_ICONS = {
+  up: 'M12 19V5M6 11l6-6 6 6',
+  down: 'M12 5v14M6 13l6 6 6-6',
+  add: 'M12 5v14M5 12h14',
+  trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3',
+} as const;
+const ROW_TOOLS_W = 215;
+const ROW_TOOLS_CSS = `
+.row-tools{position:fixed;display:flex;align-items:center;gap:2px;padding:3px;background:var(--k-fff,#fff);border:1px solid var(--k-e5e7eb,#e5e7eb);border-radius:10px;box-shadow:0 6px 20px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.10);z-index:30;transform:translateX(-100%);animation:row-tools-in .12s ease-out;white-space:nowrap}
+.row-tools button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:28px;min-width:30px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--k-1a1a1a,#1a1a1a);font-size:12.5px;font-weight:600;cursor:pointer}
+.row-tools button:hover:not(:disabled){background:var(--k-f3f4f6,#f3f4f6)}
+.row-tools button:disabled{opacity:.28;cursor:default}
+.row-tools button.danger:hover:not(:disabled){background:rgba(220,38,38,.12);color:#dc2626}
+.row-tools i{width:1px;height:18px;margin:0 3px;background:var(--k-e5e7eb,#e5e7eb)}
+.row-tools.touch button{height:40px;min-width:44px;font-size:14px}
+.row-tools-mark{position:fixed;pointer-events:none;background:rgba(201,146,44,.09);box-shadow:inset 3px 0 0 #c9922c;z-index:29}
+@keyframes row-tools-in{from{opacity:0}to{opacity:1}}
+`;
 
 /**
- * Small ▲ ▼ ＋ ✕ buttons that appear at the end of a table row while the pointer rests on it: move a term up or down (a lease LOI reordered
- * for this tenant), add an empty line under it, or drop one that doesn't apply. Header rows are left alone; Undo (Ctrl/⌘+Z) reverses any of them.
+ * A small toolbar on the table row the pointer rests on, with that row tinted so it is clear what it acts on: move a term up or down (a lease
+ * LOI reordered for this tenant), add an empty line under it, or drop one that doesn't apply. Header rows are left alone; Undo (Ctrl/⌘+Z) reverses any of them.
  * On a touch screen (no hover) the buttons follow the row the cursor is in instead: tap into a line, then tap a button.
  */
 function RowTools({ editor, disabled, touch }: { editor: Editor | null; disabled?: boolean; touch?: boolean }) {
-  const [at, setAt] = useState<{ top: number; left: number; row: HTMLElement } | null>(null);
+  const [at, setAt] = useState<{ row: HTMLElement } | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     if (!editor || disabled) { setAt(null); return; }
     const dom = editor.view.dom as HTMLElement;
     if (touch) {
-      // The data row the cursor is in, with the buttons just under its right end (so they don't cover what is being typed).
+      // The data row the cursor is in; the toolbar sits under its right end (so it doesn't cover what is being typed).
       const place = () => {
         try {
           if (!editor.isEditable || !editor.isActive('table')) { setAt(null); return; }
@@ -400,7 +419,7 @@ function RowTools({ editor, disabled, touch }: { editor: Editor | null; disabled
           if (!row || !dom.contains(row) || row.querySelector('th')) { setAt(null); return; }
           const r = row.getBoundingClientRect();
           if (r.bottom < 0 || r.top > window.innerHeight) { setAt(null); return; }
-          setAt({ top: r.bottom + 2, left: Math.max(4, Math.min(r.right - TOUCH_W, window.innerWidth - TOUCH_W - 4)), row });
+          setAt({ row });
         } catch { setAt(null); }
       };
       editor.on('selectionUpdate', place); editor.on('update', place); editor.on('blur', place);
@@ -410,18 +429,19 @@ function RowTools({ editor, disabled, touch }: { editor: Editor | null; disabled
     }
     const keep = () => clearTimeout(hideTimer.current);
     const hideSoon = () => { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setAt(null), 250); };
+    // The whole width counts, not just the table: resting in the page margin or beside the page picks the row level with the pointer.
+    let area: HTMLElement = dom;
+    while (area.parentElement && !/(auto|scroll)/.test(getComputedStyle(area).overflowY)) area = area.parentElement;
     const move = (e: MouseEvent) => {
-      const row = (e.target as HTMLElement | null)?.closest?.('tr') as HTMLElement | null;
-      if (!row || !dom.contains(row) || !editor.isEditable || row.querySelector('th')) { hideSoon(); return; }
+      const row = Array.from(dom.querySelectorAll('tr')).find(tr => { const b = tr.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; });
+      if (!row || !editor.isEditable || row.querySelector('th')) { hideSoon(); return; }
       keep();
-      const r = row.getBoundingClientRect();
-      const left = r.right + HOVER_W + 8 < window.innerWidth ? r.right + 6 : r.right - HOVER_W - 4;
-      setAt(prev => (prev && prev.row === row ? prev : { top: r.top + r.height / 2 - 11, left, row }));
+      setAt(prev => (prev && prev.row === row ? prev : { row }));
     };
     const clear = () => setAt(null);
-    dom.addEventListener('mousemove', move); dom.addEventListener('mouseleave', hideSoon);
+    area.addEventListener('mousemove', move); area.addEventListener('mouseleave', hideSoon);
     window.addEventListener('scroll', clear, true); editor.on('update', clear);
-    return () => { dom.removeEventListener('mousemove', move); dom.removeEventListener('mouseleave', hideSoon); window.removeEventListener('scroll', clear, true); editor.off('update', clear); clearTimeout(hideTimer.current); };
+    return () => { area.removeEventListener('mousemove', move); area.removeEventListener('mouseleave', hideSoon); window.removeEventListener('scroll', clear, true); editor.off('update', clear); clearTimeout(hideTimer.current); };
   }, [editor, disabled, touch]);
   if (!editor || !at) return null;
   const rows = Array.from(at.row.parentElement?.children ?? []) as HTMLElement[];
@@ -436,23 +456,34 @@ function RowTools({ editor, disabled, touch }: { editor: Editor | null; disabled
     if (touch) return; // the selection listener re-places them
     const n = editor.view.domAtPos(editor.state.selection.from).node;
     const row = ((n.nodeType === 1 ? n : n.parentElement) as HTMLElement | null)?.closest?.('tr') as HTMLElement | null;
-    if (!row) { setAt(null); return; }
-    const r = row.getBoundingClientRect();
-    setAt({ top: r.top + r.height / 2 - 11, left: at.left, row });
+    setAt(row ? { row } : null);
   };
-  const size = touch ? 32 : 22;
-  const btn = (label: string, title: string, off: boolean, run: () => void, danger?: boolean) => (
-    <button type="button" aria-label={title} title={title} disabled={off} onMouseDown={e => e.preventDefault()} onClick={() => act(run)}
-      style={{ width: size, height: size, borderRadius: 16, border: `1px solid ${danger ? '#fca5a5' : '#d1d5db'}`, background: '#fff', color: danger ? '#dc2626' : '#374151', fontSize: touch ? 14 : 11, lineHeight: `${size - 2}px`, padding: 0, cursor: off ? 'default' : 'pointer', opacity: off ? 0.35 : 1, boxShadow: '0 1px 4px rgba(0,0,0,.18)' }}>{label}</button>
+  const r = at.row.getBoundingClientRect();
+  // Beside the row when there is room to its right; otherwise over the row's top edge (narrow window), or under it on touch.
+  const beside = !touch && r.right + ROW_TOOLS_W + 12 < window.innerWidth;
+  const pos = beside ? { top: r.top + r.height / 2 - 18, left: r.right + 8, transform: 'none' }
+    : { top: touch ? r.bottom + 4 : r.top - 27, left: Math.min(r.right - 6, window.innerWidth - 4) };
+  const btn = (icon: keyof typeof ROW_ICONS, title: string, off: boolean, run: () => void, label?: string, cls?: string) => (
+    <button type="button" className={cls} aria-label={title} title={title} disabled={off} onMouseDown={e => e.preventDefault()} onClick={() => act(run)}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ROW_ICONS[icon]} /></svg>
+      {label}
+    </button>
   );
   return (
-    <div onMouseEnter={() => clearTimeout(hideTimer.current)} onMouseLeave={() => { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setAt(null), 250); }}
-      style={{ position: 'fixed', top: at.top, left: at.left, display: 'flex', gap: touch ? 6 : 3, zIndex: 30 }}>
-      {btn('▲', 'Move this row up (Alt+↑)', !isData(rows[i - 1]), () => moveRow(editor, -1))}
-      {btn('▼', 'Move this row down (Alt+↓)', !isData(rows[i + 1]), () => moveRow(editor, 1))}
-      {btn('＋', 'Add a row below', false, () => addRowAndType(editor))}
-      {btn('✕', 'Delete this row (Undo brings it back)', rows.length < 2, () => { editor.chain().focus().deleteRow().run(); setAt(null); }, true)}
-    </div>
+    <>
+      <style>{ROW_TOOLS_CSS}</style>
+      <div className="row-tools-mark" style={{ top: r.top, left: r.left, width: r.width, height: r.height }} />
+      <div className={`row-tools${touch ? ' touch' : ''}`} role="toolbar" aria-label="Table row"
+        onMouseEnter={() => clearTimeout(hideTimer.current)} onMouseLeave={() => { clearTimeout(hideTimer.current); hideTimer.current = setTimeout(() => setAt(null), 250); }}
+        style={pos}>
+        {btn('up', 'Move this row up (Alt+↑)', !isData(rows[i - 1]), () => moveRow(editor, -1))}
+        {btn('down', 'Move this row down (Alt+↓)', !isData(rows[i + 1]), () => moveRow(editor, 1))}
+        <i />
+        {btn('add', 'Add a row below', false, () => addRowAndType(editor), 'Add row')}
+        <i />
+        {btn('trash', 'Delete this row (Undo brings it back)', rows.length < 2, () => { editor.chain().focus().deleteRow().run(); setAt(null); }, undefined, 'danger')}
+      </div>
+    </>
   );
 }
 
