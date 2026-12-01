@@ -30,9 +30,9 @@ export function parseSheetInput(input: Record<string, unknown>): SheetSpec | { e
   return { title, fileName: `${base}.xlsx`, columns, rows, notes: clean(input.notes, 1000) };
 }
 
-/** Every email address and phone number in the sheet, normalised (lower case / last ten digits). */
+/** Every email address and phone number anywhere in the sheet (headings and notes too), normalised (lower case / last ten digits). */
 export function contactValues(spec: SheetSpec): { emails: string[]; phones: string[] } {
-  const text = spec.rows.map(r => r.join(' | ')).join('\n');
+  const text = [spec.title, spec.columns.join(' | '), ...spec.rows.map(r => r.join(' | ')), spec.notes].join('\n');
   const emails = new Set((text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) ?? []).map(e => e.toLowerCase()));
   const phones = new Set((text.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/g) ?? []).map(p => p.replace(/\D/g, '').slice(-10)));
   return { emails: [...emails], phones: [...phones] };
@@ -41,7 +41,8 @@ export function contactValues(spec: SheetSpec): { emails: string[]; phones: stri
 export async function buildXlsx(spec: SheetSpec): Promise<Buffer> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(spec.title.replace(/[\\/*?:[\]']/g, ' ').slice(0, 31).trim() || 'Sheet1', {
+  const tab = spec.title.replace(/[\\/*?:[\]']/g, ' ').slice(0, 31).trim();
+  const ws = wb.addWorksheet(!tab || /^history$/i.test(tab) ? 'Sheet1' : tab, {
     views: [{ state: 'frozen', ySplit: 1 }],
     pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
@@ -72,4 +73,13 @@ export async function buildXlsx(spec: SheetSpec): Promise<Buffer> {
     note.height = Math.min(120, 15 * Math.ceil(spec.notes.length / 90));
   }
   return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/** The first name not already taken: "Land.xlsx", then "Land 2.xlsx". */
+export function freeFileName(fileName: string, taken: string[]): string {
+  const have = new Set(taken.map(n => n.toLowerCase()));
+  const base = fileName.replace(/\.xlsx$/i, '');
+  let name = fileName;
+  for (let n = 2; have.has(name.toLowerCase()) && n < 100; n++) name = `${base} ${n}.xlsx`;
+  return name;
 }
