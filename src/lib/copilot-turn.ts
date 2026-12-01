@@ -247,6 +247,8 @@ export async function runCopilotTurn(a: TurnArgs): Promise<TurnPayload> {
   const attachmentCache = new Map<string, { parts: Anthropic.ContentBlockParam[]; bytes: number }>();
   const pendingWrites: TurnPayload['pendingWrites'] = [];
   const clientActions: ClientAction[] = [];
+  // The model sometimes repeats a call it has just queued. One Confirm must never run the same action twice.
+  const queued = new Set<string>();
 
   // The prompt + tool list are ~35k tokens and a turn makes several calls in a row. Two markers: one after the tool
   // definitions, which are the same for every agent and every screen, and one after the system prompt, which names the
@@ -338,7 +340,10 @@ export async function runCopilotTurn(a: TurnArgs): Promise<TurnPayload> {
       } else if (WRITE_TOOLS.has(block.name) && (content = await precheckWrite(block.name, input, ctx) ?? '')) {
         // Refused before the agent is ever asked to confirm — the model gets the reason and fixes the call.
         await logToolCall(a, block.name, input, 'rejected_precheck', content);
+      } else if (WRITE_TOOLS.has(block.name) && queued.has(`${block.name} ${JSON.stringify(input)}`)) {
+        content = JSON.stringify({ status: 'NOT_EXECUTED', reason: 'This exact action is already on the confirmation card. Do not call it again; just tell the agent to confirm.' });
       } else if (WRITE_TOOLS.has(block.name)) {
+        queued.add(`${block.name} ${JSON.stringify(input)}`);
         pendingWrites.push({ id: signPendingWrite(ctx, block.name, input), name: block.name, summary: await describeWriteRich(block.name, input, ctx) });
         content = JSON.stringify({ status: 'NOT_EXECUTED', reason: 'Queued for the agent\'s one-click confirmation in the app. In one short line, restate what will happen. Do not ask a yes/no question and do not retry.' });
         await logToolCall(a, block.name, input, 'queued_for_confirmation');
