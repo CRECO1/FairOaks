@@ -53,7 +53,7 @@ const SATELLITE: Layer[] = ESRI_KEY
   ? [
     { url: `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ESRI_KEY}`, attribution: ESRI_CREDIT },
     // Street and place names, drawn over the photo. These come as 512px tiles.
-    { url: `https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery-labels/static/tile/{z}/{y}/{x}?token=${ESRI_KEY}`, attribution: '', tileSize: 512, zoomOffset: -1 },
+    { url: `https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery/labels/static/tile/{z}/{y}/{x}?token=${ESRI_KEY}`, attribution: '', tileSize: 512, zoomOffset: -1 },
   ]
   : [
     { url: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, attribution: ESRI_CREDIT },
