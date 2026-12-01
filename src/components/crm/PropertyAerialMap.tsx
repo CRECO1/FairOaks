@@ -42,15 +42,26 @@ const TYPE_COLORS: Record<string, string> = {
 };
 const pinColor = (t?: string) => TYPE_COLORS[t ?? ''] ?? '#c9922c';
 
-// Aerial imagery and street-name overlays. Before this goes to the whole team the imagery needs a licensed
-// key (Esri or Google); keeping every layer here makes that a one-place change.
+// Aerial imagery and street names. With NEXT_PUBLIC_ESRI_API_KEY (ArcGIS Location Platform) the tiles are
+// the licensed, metered ones. Without it the preview uses Esri's open tile servers: set the key before the
+// team gets this. The key is visible in the browser by design, so restrict it to our sites in Esri.
+const ESRI_KEY = (process.env.NEXT_PUBLIC_ESRI_API_KEY ?? '').trim();
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services';
-const LAYERS = {
-  satellite: [
-    { url: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics' },
+const ESRI_CREDIT = 'Powered by <a href="https://www.esri.com" target="_blank" rel="noopener noreferrer">Esri</a> | Esri, Maxar, Earthstar Geographics and the GIS User Community';
+interface Layer { url: string; attribution: string; tileSize?: number; zoomOffset?: number }
+const SATELLITE: Layer[] = ESRI_KEY
+  ? [
+    { url: `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${ESRI_KEY}`, attribution: ESRI_CREDIT },
+    // Street and place names, drawn over the photo. These come as 512px tiles.
+    { url: `https://static-map-tiles-api.arcgis.com/arcgis/rest/services/static-basemap-tiles-service/v1/arcgis/imagery-labels/static/tile/{z}/{y}/{x}?token=${ESRI_KEY}`, attribution: '', tileSize: 512, zoomOffset: -1 },
+  ]
+  : [
+    { url: `${ESRI}/World_Imagery/MapServer/tile/{z}/{y}/{x}`, attribution: ESRI_CREDIT },
     { url: `${ESRI}/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}`, attribution: '' },
     { url: `${ESRI}/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}`, attribution: '' },
-  ],
+  ];
+const LAYERS: Record<'satellite' | 'streets', Layer[]> = {
+  satellite: SATELLITE,
   streets: [{ url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', attribution: '&copy; OpenStreetMap contributors' }],
 };
 
@@ -179,7 +190,10 @@ export default function PropertyAerialMap({ properties, starred, onToggleStar, o
     const L = LRef.current, map = mapRef.current;
     if (!ready || !L || !map) return;
     tilesRef.current.forEach(t => t.remove());
-    tilesRef.current = LAYERS[base].map(l => L.tileLayer(l.url, { attribution: l.attribution, maxZoom: 20, maxNativeZoom: 19 }).addTo(map));
+    tilesRef.current = LAYERS[base].map(l => L.tileLayer(l.url, {
+      attribution: l.attribution, maxZoom: 20, maxNativeZoom: 19,
+      ...(l.tileSize ? { tileSize: l.tileSize, zoomOffset: l.zoomOffset } : {}),
+    }).addTo(map));
   }, [base, ready]);
 
   // Frame the matches whenever the set of buildings changes (a filter or search), not on every click.
