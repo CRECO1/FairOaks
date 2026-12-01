@@ -487,7 +487,7 @@ export const DRIVE_WRITE_TOOLS = new Set(['create_drive_folder', 'create_drive_d
 /** Remember / forget a standing preference. Offered only once the preferences table exists (see lib/copilot-prefs). */
 export const PREF_TOOLS = new Set(['save_preference', 'forget_preference']);
 
-export const WRITE_TOOLS = new Set(['create_spreadsheet', 'save_preference', 'forget_preference', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_task', 'complete_task', 'add_note', 'update_deal_stage', 'generate_lease', 'start_form', 'prepare_esign', 'send_for_signature', 'send_email', 'schedule_event',
+export const WRITE_TOOLS = new Set(['record_call', 'create_spreadsheet', 'save_preference', 'forget_preference', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_task', 'complete_task', 'add_note', 'update_deal_stage', 'generate_lease', 'start_form', 'prepare_esign', 'send_for_signature', 'send_email', 'schedule_event',
   'create_contact', 'update_contact', 'create_property', 'update_property', 'link_property_contact', 'fill_document', 'draft_campaign', 'complete_loi', 'edit_loi',
   'create_deal', 'add_contacts_to_deal', 'remove_contacts_from_deal', 'update_deal', 'save_attachment', 'attach_exhibit_to_loi', 'remove_exhibit_from_loi', 'update_loi_exhibit', 'edit_file', 'enroll_campaign_contacts', 'duplicate_campaign',
   'save_tenant_needs', 'email_tenant_matches']);
@@ -520,7 +520,7 @@ const mmRow = (r: MatchResult) => {
 // Which screen data a confirmed write makes stale — the panel tells the CRM to reload it, so a deal the
 // copilot just created shows up in the pipeline without a page refresh.
 export const DEAL_WRITE_TOOLS = new Set(['create_deal', 'add_contacts_to_deal', 'remove_contacts_from_deal', 'update_deal', 'update_deal_stage']);
-export const CONTACT_WRITE_TOOLS = new Set(['create_contact', 'update_contact', 'add_note']);
+export const CONTACT_WRITE_TOOLS = new Set(['record_call', 'create_contact', 'update_contact', 'add_note']);
 
 // Tools whose success changes a document the agent may have open on screen — the app is told
 // to reload it so the edit shows up live instead of being overwritten by a stale save.
@@ -685,6 +685,16 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD' }, time: { type: 'string', description: 'Start time of day, Central — e.g. 13:30 or 1:30 PM. Omit only for an all-day event.' }, duration_minutes: { type: 'number', description: 'Length in minutes (default 60)' }, location: { type: 'string' }, attendees: { type: 'array', items: { type: 'string' }, description: 'Guest email addresses. With a time, Google emails each a real calendar invite. Look them up with search_contacts — never guess an address.' }, confirmed_unlisted_emails: { type: 'boolean', description: 'Set true ONLY after the agent has confirmed, in chat, an attendee address that is not on any CRM contact or teammate.' }, notes: { type: 'string' }, contact_id: { type: 'string' } }, required: ['title', 'date'] } },
 
   // ── Records & documents (Layer 4) ─────────────────────────────────────────
+  { name: 'record_call', description: `The ONE action for "I just talked to someone": logs the call and, on the same confirmation card, can add the person as a new contact, set a follow-up task and save what they are looking for. Use it whenever the agent reports a call, voicemail or conversation, or hands you a lead's details with call notes — never separate create_contact / add_note / create_task / save_tenant_needs calls for that. Search first: pass contact_id for someone already in the CRM, otherwise new_contact. Include follow_up unless the agent says none is needed (their date, else the next business day). Include search whenever the notes say what they want (size, area, property type, budget); convert acres to square feet. Leave email_new_matches off unless the agent asked for it, and offer it in one line. WRITE — confirm with the agent first.`,
+    input_schema: { type: 'object', properties: {
+      contact_id: { type: 'string', description: 'An existing contact. Pass this OR new_contact.' },
+      new_contact: { type: 'object', properties: { first_name: { type: 'string' }, last_name: { type: 'string' }, business_name: { type: 'string' }, email: { type: 'string' }, phone: { type: 'string' }, cell_phone: { type: 'string' }, type: { type: 'string', enum: CONTACT_TYPES }, lead_source: { type: 'string' } }, required: ['type'] },
+      notes: { type: 'string', description: 'What was said, in the agent\'s words' },
+      direction: { type: 'string', enum: ['inbound', 'outbound'], description: 'inbound = they called us. Default inbound for a new lead, outbound if the agent says they called.' },
+      result: { type: 'string', enum: ['answered', 'left_voicemail', 'no_answer', 'wrong_number'], description: 'Default answered' },
+      follow_up: { type: 'object', properties: { due_date: { type: 'string', description: 'YYYY-MM-DD' }, title: { type: 'string' } }, required: ['due_date', 'title'] },
+      search: { type: 'object', description: 'What they are looking for', properties: { deal_type: { type: 'string', enum: ['lease', 'sale'] }, asset_types: { type: 'array', items: { type: 'string', enum: MM_ASSET } }, size_min: { type: 'number' }, size_max: { type: 'number' }, price_min: { type: 'number' }, price_max: { type: 'number' }, rate_max: { type: 'number', description: 'Dollars per SF per year' }, areas: { type: 'array', items: { type: 'string' } }, move_in_by: { type: 'string' }, must_haves: { type: 'string' }, email_new_matches: { type: 'boolean' } } },
+    }, required: ['notes'] } },
   { name: 'create_contact', description: `Add a new contact to the CRM. Search first with search_contacts so you don't create a duplicate. Type must be one of: ${CONTACT_TYPES.join(', ')}. WRITE — confirm the details with the agent first.`,
     input_schema: { type: 'object', properties: { first_name: { type: 'string' }, last_name: { type: 'string' }, business_name: { type: 'string' }, email: { type: 'string' }, phone: { type: 'string' }, cell_phone: { type: 'string' }, type: { type: 'string', enum: CONTACT_TYPES }, brokerage: { type: 'string' }, notes: { type: 'string' }, lead_source: { type: 'string' }, address: { type: 'string', description: 'Street address only (no city/state)' }, city: { type: 'string' }, state: { type: 'string', description: '2-letter state' }, zip: { type: 'string' }, tags: { type: 'array', items: { type: 'string' }, description: 'e.g. ["Boerne Business Owner"]' } }, required: ['type'] } },
   { name: 'update_contact', description: "Update an existing contact's details (name, business, email, phone, mailing/business address, type, brokerage) and add tags. Only the fields you pass are changed. Use it to fill in what online research turned up (street address, city, state, zip, a better phone or email). To append to their notes (website, owner, source links) use add_note instead. WRITE — confirm with the agent first.",
@@ -927,6 +937,71 @@ async function resolveSheet(db: SupabaseClient, ctx: AgentCtx, input: Record<str
   // Rows built from the Property DB are listings, not the contact book.
   const blocked = fromDb ? null : await sheetExportBlock(db, ctx, spec);
   return blocked ? { error: blocked } : spec;
+}
+
+/** Everything wrong with a record_call is found before the card, so one click doesn't half-save. */
+async function checkRecordCall(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<string | null> {
+  const fail = (error: string, extra: Record<string, unknown> = {}) => JSON.stringify({ error, ...extra });
+  const nc = input.new_contact;
+  if (!!input.contact_id === !!nc) return fail('Pass exactly one of contact_id (someone already in the CRM) or new_contact.');
+  if (!String(input.notes ?? '').trim()) return fail('Say what was discussed in `notes`.');
+  if (input.contact_id) {
+    const bad = await outOfWorkspace(db, ctx, 'crm_clients', String(input.contact_id), 'Contact');
+    if (bad) return bad;
+  } else {
+    if (!CONTACT_TYPES.includes(nc.type)) return fail(`new_contact.type must be one of: ${CONTACT_TYPES.join(', ')}`);
+    if (!nc.first_name && !nc.last_name && !nc.business_name) return fail('Give the contact a name or a business name.');
+    const dup = await findDuplicateContact(db, ctx, nc);
+    if (dup) return fail(`${dup.label} is already in the CRM with ${dup.why}. Call record_call again with contact_id instead of new_contact.`, { existing_contact_id: dup.id });
+  }
+  if (input.follow_up) {
+    const due = String(input.follow_up.due_date ?? '');
+    if (!mmDate(due) || due < chicagoToday()) return fail(`follow_up.due_date must be today (${chicagoToday()}) or later, as YYYY-MM-DD.`);
+    if (!String(input.follow_up.title ?? '').trim()) return fail('Give the follow-up a title.');
+  }
+  if (input.search && !needHasCriteria(needFromInput(input.search))) return fail('`search` has nothing to search on: give a property type, size, area or budget, or leave it out.');
+  return null;
+}
+
+/** The parts of a record_call, each saved by the same code as doing it on its own. */
+async function runRecordCall(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<string> {
+  const j = JSON.stringify;
+  const bad = await checkRecordCall(db, ctx, input);
+  if (bad) return bad;
+  const part = async (name: string, args: Record<string, unknown>) => JSON.parse(await runToolRaw(name, args, ctx)) as Record<string, any>;
+  const done: string[] = [], failed: string[] = [];
+
+  let contactId = String(input.contact_id ?? '');
+  if (!contactId) {
+    const made = await part('create_contact', input.new_contact);
+    if (!made.created?.id) return j({ error: `Nothing was saved: ${made.error || 'the contact could not be added'}` });
+    contactId = made.created.id;
+    done.push('contact added');
+  }
+  const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, phone, cell_phone').eq('id', contactId).maybeSingle();
+  const who = [c?.first_name, c?.last_name].filter(Boolean).join(' ') || c?.business_name || 'the contact';
+
+  // The CRM's own "log a call" route, as the agent: Calling Log, the note on the card, and any open call task it settles.
+  const call = await crmFetch(ctx, '/api/crm/calls', 'POST', {
+    contact_id: contactId, caller_name: who, number: c?.cell_phone || c?.phone || '', direction: input.direction === 'outbound' ? 'outbound' : 'inbound',
+    result: input.result || 'answered', notes: String(input.notes).trim(), business_unit: ctx.businessUnit ?? 'commercial',
+  });
+  if (call.ok) {
+    done.push('call logged');
+    await db.from('crm_clients').update({ last_touched_at: new Date().toISOString() }).eq('id', contactId);
+    await logCopilot(db, ctx, 'Logged a call', contactId);
+  } else failed.push(`the call (${call.data?.error || 'could not be logged'})`);
+
+  if (input.follow_up) {
+    const t = await part('create_task', { title: String(input.follow_up.title).trim(), due_date: input.follow_up.due_date, contact_id: contactId, notes: String(input.notes).trim() });
+    if (t.ok) done.push(`follow-up task due ${input.follow_up.due_date}`); else failed.push(`the follow-up task (${t.error})`);
+  }
+  if (input.search) {
+    const s = await part('save_tenant_needs', { ...input.search, contact_id: contactId, actively_searching: true });
+    if (s.ok) done.push(`search saved${s.morning_email_on ? ', morning match email on' : ''}`); else failed.push(`their search (${s.error})`);
+  }
+  if (failed.length) return j({ error: `${done.length ? `Saved: ${done.join(', ')}. ` : ''}NOT saved: ${failed.join('; ')}.`, contact_id: contactId });
+  return j({ ok: true, contact_id: contactId, contact: who, saved: done });
 }
 
 async function resolveDriveFolder(ctx: AgentCtx, a: { folder_id?: unknown; folder_path?: unknown }, create: boolean): Promise<{ id: string | null; path: string; created: string[] } | { error: string }> {
@@ -1889,6 +1964,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
       }
 
       // ── Layer 4: records & documents ───────────────────────────────────────
+      case 'record_call': return await runRecordCall(db, ctx, input);
       case 'create_contact': {
         if (!CONTACT_TYPES.includes(input.type)) return j({ error: `type must be one of: ${CONTACT_TYPES.join(', ')}` });
         if (!input.first_name && !input.last_name && !input.business_name) return j({ error: 'Give the contact a name or a business name.' });
@@ -2208,6 +2284,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
 const MEETING_WORDS = /\b(invit(e|ation)|tour|showing|walk-?through|site walk|site visit|meeting|lunch|appointment)\b/i;
 const WHEN_WORDS = /\b(\d{1,2}(:\d{2})?\s*(a\.?m\.?|p\.?m\.?)|tomorrow|tonight|today|mon(day)?|tue(s(day)?)?|wed(nesday)?|thu(r(s(day)?)?)?|fri(day)?|sat(urday)?|sun(day)?)\b/i;
 export async function precheckWrite(name: string, input: Record<string, any>, ctx: AgentCtx): Promise<string | null> {
+  if (name === 'record_call') return checkRecordCall(admin(), ctx, input);
   if (name === 'create_spreadsheet') {
     const spec = await resolveSheet(admin(), ctx, input);
     if ('error' in spec) return JSON.stringify({ error: spec.error });
@@ -2318,6 +2395,11 @@ async function describeWriteRichBase(name: string, input: Record<string, any>, c
   }
   if (name === 'draft_campaign') {
     return `✉️ Save “${input.name}” as an UNSENT draft campaign${input.send_date ? ` (planned for ${input.send_date})` : ''}\nSubject: ${input.email_subject}\nNothing is emailed and nobody is enrolled — the broker reviews and activates campaigns.`;
+  }
+  if (name === 'record_call' && input.contact_id) {
+    const { data: c } = await admin().from('crm_clients').select('first_name, last_name, business_name').eq('id', input.contact_id).maybeSingle();
+    const who = [c?.first_name, c?.last_name].filter(Boolean).join(' ') || c?.business_name;
+    if (who) return describeWrite(name, { ...input, contact_name: who });
   }
   if (name === 'create_contact') {
     try {
@@ -2492,6 +2574,18 @@ export function describeWrite(name: string, input: Record<string, any>): string 
     case 'schedule_event': {
       const guests: string[] = Array.isArray(input.attendees) ? input.attendees : [];
       return `📅 Add “${input.title}” to your calendar on ${input.date}${input.time ? ` at ${input.time}` : ' (all day)'}${input.time && guests.length ? ` and send a calendar invite to ${guests.join(', ')}` : ' — no one is invited'}`;
+    }
+    case 'record_call': {
+      const nc = input.new_contact;
+      const who = nc ? [`${nc.first_name ?? ''} ${nc.last_name ?? ''}`.trim(), nc.business_name].filter(Boolean).join(' — ') : (input.contact_name || 'the contact');
+      const how = [nc?.cell_phone || nc?.phone, nc?.email].filter(Boolean).join(', ');
+      const search = input.search ? describeCriteria(needFromInput(input.search)) : '';
+      return [
+        nc ? `👤 Add contact ${who} (${nc.type})${how ? `: ${how}` : ''}` : `👤 ${who}`,
+        `📞 Log ${input.direction === 'outbound' ? 'an outbound' : 'an inbound'} call${input.result && input.result !== 'answered' ? ` (${String(input.result).replace(/_/g, ' ')})` : ''}: “${input.notes}”`,
+        input.follow_up ? `✅ Follow-up task due ${input.follow_up.due_date}: ${input.follow_up.title}` : '',
+        input.search ? `🎯 Save their search: ${search}${input.search.email_new_matches ? ' — and email YOU new matches each morning' : ' (morning match email off)'}` : '',
+      ].filter(Boolean).join('\n');
     }
     case 'create_contact': return `Add contact ${[`${input.first_name ?? ''} ${input.last_name ?? ''}`.trim(), input.business_name].filter(Boolean).join(' — ')} (${input.type})${valueList({ phone: input.phone, email: input.email, address: [input.address, input.city, input.state, input.zip].filter(Boolean).join(', ') || undefined, tags: Array.isArray(input.tags) && input.tags.length ? input.tags.join(', ') : undefined }, []) ? `: ${valueList({ phone: input.phone, email: input.email, address: [input.address, input.city, input.state, input.zip].filter(Boolean).join(', ') || undefined, tags: Array.isArray(input.tags) && input.tags.length ? input.tags.join(', ') : undefined }, [])}` : ''}`;
     case 'update_contact': return `Update this contact: ${valueList(input, ['contact_id']) || 'details'}`;

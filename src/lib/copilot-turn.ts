@@ -48,7 +48,7 @@ interface Common {
  * name and a length, while ids, names and flags are kept so the row is still useful
  * for "which contact did that touch". Best-effort — it never blocks a tool.
  */
-const BULK_TEXT_ARGS = new Set(['body', 'email_body', 'note', 'notes', 'message', 'prompt', 'description', 'highlights', 'values', 'fields', 'content', 'text', 'rows']);
+const BULK_TEXT_ARGS = new Set(['body', 'email_body', 'note', 'notes', 'message', 'prompt', 'description', 'highlights', 'values', 'fields', 'content', 'text', 'rows', 'new_contact', 'search', 'follow_up']);
 
 function safeArgs(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -166,7 +166,11 @@ export async function runConfirmedWrites(c: Common & { confirm: unknown[] }): Pr
         const { download_url: _link, ...rest } = p;
         kept = JSON.stringify(rest);
       }
-      if (p?.error) err = String(p.error);
+      if (p?.error) {
+        err = String(p.error);
+        // A call write-up can save some parts and not others: show what did save.
+        if (call.name === 'record_call' && p.contact_id) clientActions.push({ type: 'refresh', scope: 'contacts' });
+      }
       // A document edit just landed: tell the browser so an open editor reloads it live.
       else if (DOC_EDIT_TOOLS.has(call.name) && typeof p?.submission_id === 'string') clientActions.push({ type: 'doc-updated', submissionId: p.submission_id });
       // The CRM loads deals/contacts once; without this a deal the copilot just created isn't in the pipeline until a reload.

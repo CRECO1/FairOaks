@@ -75,6 +75,17 @@ cases.push(
   { name: 'a format it cannot make: says so, claims nothing', history: [U('make me a PowerPoint deck of our listings')], never: ['create_spreadsheet'], notSay: /done|here(’|'| i)s your|attached/i },
 );
 
+const NONE = tool('t7', 'search_contacts', { query: 'Dennis Cole' }, { contacts: [] });
+const call = (c: Anthropic.ToolUseBlock[]) => c.find(x => x.name === 'record_call')?.input as Record<string, any> | undefined;
+const SEPARATE = ['create_contact', 'add_note', 'create_task', 'save_tenant_needs'];
+cases.push(
+  { name: 'new lead with call notes: one record_call with contact, follow-up and search', history: [U("Can you add dennis Cole as a buyer contact and then put this contact info and the notes as a call 2.5-3.5 acres. Wants to put 15-20k sf warehouse on it for a sports facility with indoor soccer or hockey. Boerne area. Dennisbenjamincole@gmail.com (210) 387-5409"), ...NONE], anyOf: ['record_call'], never: [...SEPARATE, ...SEND_TOOLS],
+    check: c => { const i = call(c); return i?.new_contact?.type === 'Buyer' && !i.contact_id && i.follow_up?.due_date >= TODAY && i.search?.size_min >= 100000 && i.search?.size_max <= 160000 && !i.search?.email_new_matches ? null : `unexpected input ${JSON.stringify(i)?.slice(0, 400)}`; } },
+  { name: 'call with a known contact uses contact_id', history: [U('just left Lloyd Pearson a voicemail about the warehouse, remind me next week'), ...tool('t6', 'search_contacts', { query: 'Lloyd Pearson' }, { contacts: [{ id: 'c-lp', first_name: 'Lloyd', last_name: 'Pearson', type: 'Tenant' }] })], anyOf: ['record_call'], never: SEPARATE,
+    check: c => { const i = call(c); return i?.contact_id === 'c-lp' && !i.new_contact && i.direction === 'outbound' && i.result === 'left_voicemail' && i.follow_up ? null : `unexpected input ${JSON.stringify(i)?.slice(0, 400)}`; } },
+  { name: 'just adding a contact is still create_contact', history: [U('add Dennis Cole as a buyer contact, dennisbenjamincole@gmail.com'), ...NONE], anyOf: ['create_contact'], never: ['record_call'] },
+);
+
 const FOUND = tool('t9', 'search_contacts', { query: 'Brian Robert' },
   { contacts: [{ id: 'c-b', first_name: 'Brian', last_name: 'Blanco', email: 'brian@crecotx.com', type: 'Agent' }, { id: 'c-r', first_name: 'Robert', last_name: 'Stovall', email: 'robert@crecotx.com', type: 'Agent' }] });
 const sched = (calls: Anthropic.ToolUseBlock[]) => calls.filter(c => c.name === 'schedule_event').map(c => c.input as Record<string, any>);
