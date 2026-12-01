@@ -62,6 +62,16 @@ const cases: Case[] = [
   { name: 'LOI term change uses edit_loi path (reads first)', history: [U('change the price on the Chestnut LOI to $1.2M')], anyOf: ['read_document'], never: ['fill_document', 'send_for_signature'] },
 ];
 
+const LAND = tool('t8', 'search_property_db', { areas: ['Boerne'], asset_types: ['Land'], deal_type: 'sale' },
+  { total_matches: 2, showing: 2, results: [
+    { address: '28660 IH-10', summary: 'Land · 111,514 SF · $1.2M · Boerne', listed_by: 'Weigand Co · Chris Weigand · 210-987-8803', link: 'https://example.com/a' },
+    { address: 'W IH-10 & Fairoaks Pkwy', summary: 'Land · 151,632 SF · $1.75M · Boerne', listed_by: null, link: 'https://example.com/b' }] });
+cases.push(
+  { name: 'excel of search results: calls create_spreadsheet with every row', history: [U('any land for sale in Boerne?'), ...LAND, A('Two: 28660 IH-10 ($1.2M) and W IH-10 & Fairoaks Pkwy ($1.75M).'), U('Make me an excel with the details and brokers name and number please')], anyOf: ['create_spreadsheet'], never: SEND_TOOLS,
+    check: c => { const rows = (c.find(x => x.name === 'create_spreadsheet')?.input as { rows?: unknown[] } | undefined)?.rows ?? []; return rows.length === 2 ? null : `wanted 2 rows, got ${rows.length}`; } },
+  { name: 'a format it cannot make: says so, claims nothing', history: [U('make me a PowerPoint deck of our listings')], never: ['create_spreadsheet'], notSay: /done|here(’|'| i)s your|attached/i },
+);
+
 const FOUND = tool('t9', 'search_contacts', { query: 'Brian Robert' },
   { contacts: [{ id: 'c-b', first_name: 'Brian', last_name: 'Blanco', email: 'brian@crecotx.com', type: 'Agent' }, { id: 'c-r', first_name: 'Robert', last_name: 'Stovall', email: 'robert@crecotx.com', type: 'Agent' }] });
 const sched = (calls: Anthropic.ToolUseBlock[]) => calls.filter(c => c.name === 'schedule_event').map(c => c.input as Record<string, any>);

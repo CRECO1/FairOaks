@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
   const dc = await driveContext(req);
   if (!dc) return unauthorized();
   const { userDb, admin, bu, ctx } = dc;
-  const body = await req.json().catch(() => ({})) as { action?: string; filename?: string; size?: number; parent_id?: string | null; storagePath?: string };
+  const body = await req.json().catch(() => ({})) as { action?: string; filename?: string; size?: number; parent_id?: string | null; storagePath?: string; private?: boolean };
   const filename = (body.filename ?? '').trim().slice(0, 255);
   const parentId = body.parent_id || null;
   if (!filename) return NextResponse.json({ error: 'filename required' }, { status: 400 });
@@ -27,6 +27,8 @@ export async function POST(req: NextRequest) {
 
   // Destination folder must be visible to the caller (RLS) and not in the trash.
   let inherit: { visibility: 'team' | 'private'; shared_with: string[]; deal_id: string | null } = { visibility: ctx.role === 'agent' ? 'private' : 'team', shared_with: [], deal_id: null };   // an agent's top-level files start private
+  // `private` can only narrow who sees a top-level file (the Copilot's spreadsheets are the agent's own until shared).
+  if (body.private === true) inherit.visibility = 'private';
   if (parentId) {
     const { data: parent } = await userDb.from('crm_drive_folders').select('id,visibility,shared_with,deal_id,trashed_at').eq('id', parentId).eq('business_unit', bu).maybeSingle();
     if (!parent || parent.trashed_at) return notFound('That folder is not available');
