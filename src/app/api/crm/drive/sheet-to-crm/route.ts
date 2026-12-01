@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCrmContext, unauthorized } from '@/lib/crm-auth';
 import { userRateLimit } from '@/lib/user-ratelimit';
 import { adminClient } from '@/lib/supabase-admin';
+import { tomorrowCentral } from '@/lib/callback-time';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +23,7 @@ export async function POST(req: NextRequest) {
   const people = (Array.isArray(body?.people) ? body!.people! : []).slice(0, MAX_ROWS + 1);
   if (!people.length) return NextResponse.json({ error: 'Nothing to send' }, { status: 400 });
   if (people.length > MAX_ROWS) return NextResponse.json({ error: `Send ${MAX_ROWS} rows at a time or fewer` }, { status: 400 });
-  const due = body?.task ? (/^\d{4}-\d{2}-\d{2}$/.test(String(body.task.due)) ? String(body.task.due) : new Date(Date.now() + 86400000).toISOString().slice(0, 10)) : null;
+  const due = body?.task ? (/^\d{4}-\d{2}-\d{2}$/.test(String(body.task.due)) ? String(body.task.due) : tomorrowCentral()) : null;
   const unit = ctx.businessUnit ?? 'commercial';
   const db = adminClient();
 

@@ -10,6 +10,7 @@ import { emailLeadOwner, type OwnerProfile } from '@/lib/email-lead-owner';
 import { extractEmailText } from '@/lib/gmail-body';
 import { formatLeadEmail } from '@/lib/lead-email-text';
 import { tagLeadNotes } from '@/lib/lead-listing-tag';
+import { chicagoToday } from '@/lib/chicago-time';
 import { matchListing, gmailListingTerms, isAutomated, displayName, freshText, looksLikePitch, hasInquiryIntent, type ListingLite } from '@/lib/direct-inquiry';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
@@ -678,13 +679,12 @@ async function importDirectInquiries(
       const clientId = newClient?.id as string | undefined;
       if (insertErr || !clientId) { console.error('[email-leads] direct inquiry: contact insert failed', { messageId, subject, error: insertErr }); continue; }
 
-      const nowIso = new Date().toISOString();
       const { data: deal } = await supabase.from('crm_deals').insert([{
         client_id: clientId, client: fullName, client_email: addr, client_phone: phone,
         type: 'Tenant Lease', property: propertyName, listing_id: listing.id, value: 0,
         notes: [`Message: ${message}`, 'Source: Direct email'].join('\n'),
         agent_id: agentId, assigned_agent_ids: [agentId, ...backupIds],
-        stage: 'Prospect', last_touch: nowIso, business_unit: 'commercial',
+        stage: 'Prospect', last_touch: chicagoToday(), business_unit: 'commercial',
       }]).select('id').single();
       const dealId = deal?.id as string | undefined;
       if (dealId) {
@@ -883,7 +883,6 @@ export async function POST(req: import('next/server').NextRequest) {
         // Create a deal in the Prospect stage (dedup by client_id + business_unit)
         if (clientId) {
           const dealType   = business_unit === 'commercial' ? 'Tenant Lease' : 'Buyer Purchase';
-          const nowIso     = new Date().toISOString();
           // client field is NOT NULL — fall back to email username or phone
           const clientName = parsed.fullName
             || parsed.email?.split('@')[0]?.replace(/[._\-]/g, ' ')?.replace(/\b\w/g, c => c.toUpperCase())
@@ -916,7 +915,7 @@ export async function POST(req: import('next/server').NextRequest) {
               agent_id:            agentId,
               assigned_agent_ids:  [agentId, ...backupIds],
               stage:               'Prospect',
-              last_touch:          nowIso,
+              last_touch:          chicagoToday(),
               business_unit,
             }]).select('id').single();
             leadDealId = (madeDeal?.id as string | undefined) ?? null;

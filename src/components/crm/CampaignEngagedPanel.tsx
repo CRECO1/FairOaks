@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { todayYmd } from '@/lib/tasks-view';
 
 /**
  * "Who engaged" — the call list for a campaign (or every campaign in the last
@@ -93,7 +94,7 @@ export default function CampaignEngagedPanel({ campaign, authToken, isMobile, on
         title: `Call ${who} — engaged with "${p.campaigns[0]?.name ?? 'campaign'}"`,
         description: p.signals.map(s => `${s.label} (${ago(s.at)})`).join('\n'),
         client_id: p.client_id, type: 'call', priority: p.tier === 'hot' ? 'high' : 'normal',
-        due_date: new Date().toISOString().slice(0, 10),
+        due_date: todayYmd(),
         assigned_to: assignTo || undefined,
       }),
     });

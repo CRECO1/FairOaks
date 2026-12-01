@@ -1,5 +1,6 @@
 'use client';
 
+import { daysBeforeDate, daysUntilBirthday, daysUntilDate, parseDateOnly } from '@/lib/date-only';
 import { parseAlertLink } from '@/lib/alert-link';
 import { useEffect, useState, useCallback, useRef, useLayoutEffect, useMemo, Fragment } from 'react';
 import { useRouter } from 'next/navigation';
@@ -13,7 +14,7 @@ import MfaSettings from './MfaSettings';
 import SettingsPage from './SettingsPage';
 import { needsSecondFactor, hasVerifiedFactor } from '@/lib/mfa';
 import { CRM_TOKENS_CSS } from '@/components/crm/crm-tokens-css';
-import { isDone } from '@/lib/tasks-view';
+import { addDaysYmd, isDone } from '@/lib/tasks-view';
 import { readWithRetry } from '@/lib/retry-read';
 import ComposeDock, { type ComposeRequest } from './ComposeDock';
 import EmailsSection, { type EmailsTab } from './EmailsSection';
@@ -3701,8 +3702,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         const baseTitle = disposition === 'no_answer' ? 'Call back — no answer' : disposition === 'voicemail' ? 'Follow up — left voicemail' : 'Follow up';
         // Carry the property/subject into the follow-up when there's no contact to anchor it.
         const nextTitle = task.client_id ? baseTitle : `${baseTitle} — ${(task.title || '').replace(/^🏢\s*/, '').slice(0, 90)}`;
-        const d = new Date(); d.setDate(d.getDate() + addDays);
-        const nextDue = d.toISOString().slice(0, 10);
+        const nextDue = addDaysYmd(addDays);
         const { data: nt, error: ntErr } = await supabase.from('crm_tasks').insert([{
           client_id: task.client_id,
           // Keep the follow-up in the SAME agent's queue (an admin may be working someone else's calls).
@@ -6136,15 +6136,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
             const newLeads = clients.filter(c => (c.tags ?? []).includes('New Lead') && c.created_at && (now - new Date(c.created_at).getTime()) < 7 * 86400000);
             const upcomingBdays = clients.filter(c => {
               if (!c.birthday) return false;
-              const bday = new Date(c.birthday + 'T00:00:00');
-              const base = new Date(); base.setHours(0,0,0,0);
-              const thisYearBday = new Date(base.getFullYear(), bday.getMonth(), bday.getDate());
-              const next = thisYearBday < base ? new Date(base.getFullYear() + 1, bday.getMonth(), bday.getDate()) : thisYearBday;
-              return Math.ceil((next.getTime() - now) / 86400000) <= 14;
+              return daysUntilBirthday(c.birthday) <= 14;
             });
             const lxpUrgent = clients.filter(c => {
               if (!c.lease_expiration_date) return false;
-              const d = Math.ceil((new Date(c.lease_expiration_date).getTime() - now) / 86400000);
+              const d = daysUntilDate(c.lease_expiration_date);
               return d >= 0 && d <= 30;
             });
             // Old unread notifications stop counting after three weeks, so the bell number means "new".
@@ -6261,11 +6257,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           <div style={{ padding: '10px 16px', borderBottom: lxpUrgent.length > 0 ? '1px solid var(--k-f9fafb)' : 'none' }}>
                             <div style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: '#c9922c', fontWeight: 700, marginBottom: 8 }}>🎂 Upcoming Birthdays</div>
                             {upcomingBdays.slice(0, 3).map(c => {
-                              const bday = new Date(c.birthday! + 'T00:00:00');
-                              const base = new Date(); base.setHours(0,0,0,0);
-                              const thisYearBday = new Date(base.getFullYear(), bday.getMonth(), bday.getDate());
-                              const next = thisYearBday < base ? new Date(base.getFullYear() + 1, bday.getMonth(), bday.getDate()) : thisYearBday;
-                              const daysUntil = Math.ceil((next.getTime() - now) / 86400000);
+                              const daysUntil = daysUntilBirthday(c.birthday!);
                               return (
                                 <button key={c.id} onClick={() => { setPage('contacts'); setActiveClient(c); setShowNotifications(false); }}
                                   style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '5px 0', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: "'DM Sans',sans-serif" }}>
@@ -6281,7 +6273,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           <div style={{ padding: '10px 16px', borderBottom: mentions.length > 0 ? '1px solid var(--k-f9fafb)' : 'none' }}>
                             <div style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-c2410c)', fontWeight: 700, marginBottom: 8 }}>🗓 LXP Expiring Within 30 Days ({lxpUrgent.length})</div>
                             {lxpUrgent.slice(0, 3).map(c => {
-                              const daysLeft = Math.ceil((new Date(c.lease_expiration_date!).getTime() - now) / 86400000);
+                              const daysLeft = daysUntilDate(c.lease_expiration_date!);
                               return (
                                 <button key={c.id} onClick={() => { setPage('contacts'); setActiveClient(c); setShowNotifications(false); }}
                                   style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '5px 0', background: 'none', border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: "'DM Sans',sans-serif" }}>
@@ -7206,7 +7198,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 const maxStageV = Math.max(1, ...stageRows.map(r => r.v));
                 const oldestOverdue = overdue.length ? Math.max(...overdue.map(t => Math.floor((nowMs - localDate(t.due_date).getTime()) / 864e5))) : 0;
                 const leaseRows = clients.filter(c => c.lease_expiration_date)
-                  .map(c => ({ c, days: Math.ceil((new Date(String(c.lease_expiration_date).slice(0, 10) + 'T00:00:00').getTime() - nowMs) / 864e5) }));
+                  .map(c => ({ c, days: daysUntilDate(String(c.lease_expiration_date)) }));
                 const leaseNext = leaseRows.filter(x => x.days >= 0).sort((x, y) => x.days - y.days);
                 const lease90 = leaseNext.filter(x => x.days <= 90);
                 const leaseExpired = leaseRows.filter(x => x.days < 0 && x.days >= -30).length;
@@ -7630,11 +7622,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
               {/* LXP Expiration Alert widget */}
               {(() => {
-                const now = Date.now();
                 const lxpTenants = clients
                   .filter(c => c.type === 'Tenant' && c.lease_expiration_date)
                   .map(c => {
-                    const daysLeft = Math.ceil((new Date(c.lease_expiration_date!).getTime() - now) / (1000 * 60 * 60 * 24));
+                    const daysLeft = daysUntilDate(c.lease_expiration_date!);
                     return { ...c, daysLeft };
                   })
                   .filter(c => c.daysLeft <= 180) // only show expiring within 6 months or already expired
@@ -7681,7 +7672,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--c-ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.first_name} {c.last_name}</div>
                               <div style={{ fontSize: 11, color: 'var(--c-muted)' }}>
-                                {c.business_name ? `${c.business_name} · ` : ''}LXP {new Date(c.lease_expiration_date!).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                                {c.business_name ? `${c.business_name} · ` : ''}LXP {parseDateOnly(c.lease_expiration_date!).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                               </div>
                             </div>
                             <span style={{ fontSize: 12, padding: '2px 9px', borderRadius: 10, background: bg, color, fontWeight: 700, flexShrink: 0 }}>
@@ -13718,7 +13709,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       ))}
                       {nc.lxp_follow_up_days && nc.lease_expiration_date && (
                         <span style={{ fontSize: 12, color: '#c9922c', fontWeight: 600, marginLeft: 4 }}>
-                          → {new Date(new Date(nc.lease_expiration_date).getTime() - nc.lxp_follow_up_days * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                          → {daysBeforeDate(nc.lease_expiration_date, nc.lxp_follow_up_days).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                         </span>
                       )}
                     </div>
@@ -13996,7 +13987,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 const activeDeal = openDeals[0];
                 const closedDeal = clientDeals.find(d => d.stage === 'Closed');
                 const daysSinceTouch = c.last_touched_at ? Math.floor((Date.now() - new Date(c.last_touched_at).getTime()) / 86400000) : null;
-                const lxpDays = c.lease_expiration_date ? Math.ceil((new Date(c.lease_expiration_date).getTime() - Date.now()) / 86400000) : null;
+                const lxpDays = c.lease_expiration_date ? daysUntilDate(c.lease_expiration_date) : null;
 
                 if (lxpDays !== null && lxpDays < 90) {
                   const isExpired = lxpDays < 0;
@@ -14169,8 +14160,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       </div>
                     )}
                     {(c.type === 'Tenant' || c.type === 'Landlord/Investor' || c.lease_expiration_date) && (c.lease_expiration_date ? (() => {
-                      const lxpDate = new Date(c.lease_expiration_date);
-                      const daysLeft = Math.ceil((lxpDate.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
+                      const lxpDate = parseDateOnly(c.lease_expiration_date);
+                      const daysLeft = daysUntilDate(c.lease_expiration_date);
                       const lxpBg = daysLeft < 0 ? 'var(--k-fee2e2)' : daysLeft < 90 ? 'var(--k-fed7aa)' : daysLeft < 180 ? 'var(--k-fef9c3)' : 'var(--k-dcfce7)';
                       const lxpColor = daysLeft < 0 ? 'var(--k-dc2626)' : daysLeft < 90 ? 'var(--k-c2410c)' : daysLeft < 180 ? 'var(--k-a16207)' : 'var(--k-16a34a)';
                       const lxpLabel = daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago` : daysLeft === 0 ? 'Expires today' : `${daysLeft}d left`;
@@ -14182,7 +14173,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                             <span style={{ fontSize: 12, fontWeight: 700, color: lxpColor, background: `${lxpColor}22`, padding: '2px 8px', borderRadius: 10 }}>{lxpLabel}</span>
                             {c.lxp_follow_up_days && (
                               <span style={{ fontSize: 12, color: 'var(--k-6b7280)', background: 'var(--k-f3f4f6)', padding: '2px 8px', borderRadius: 10 }}>
-                                📞 Contact by {new Date(lxpDate.getTime() - c.lxp_follow_up_days * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} ({c.lxp_follow_up_days}d out)
+                                📞 Contact by {daysBeforeDate(c.lease_expiration_date, c.lxp_follow_up_days).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} ({c.lxp_follow_up_days}d out)
                               </span>
                             )}
                           </div>
@@ -14196,11 +14187,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     ))}
                     {/* Birthday */}
                     {c.birthday ? (() => {
-                      const bday = new Date(c.birthday + 'T00:00:00');
-                      const now = new Date();
-                      const thisYear = new Date(now.getFullYear(), bday.getMonth(), bday.getDate());
-                      const nextBday = thisYear < now ? new Date(now.getFullYear() + 1, bday.getMonth(), bday.getDate()) : thisYear;
-                      const daysUntil = Math.ceil((nextBday.getTime() - now.setHours(0,0,0,0)) / (1000*60*60*24));
+                      const bday = parseDateOnly(c.birthday);
+                      const daysUntil = daysUntilBirthday(c.birthday);
                       const isSoon = daysUntil <= 30;
                       return (
                         <div style={{ background: isSoon ? 'var(--k-fef3e2)' : 'var(--k-f9fafb)', borderRadius: 8, padding: '12px 14px', border: isSoon ? '1px solid var(--k-fde68a)' : undefined }}>
@@ -15289,7 +15277,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       ))}
                       {ec.lxp_follow_up_days && ec.lease_expiration_date && (
                         <span style={{ fontSize: 12, color: '#c9922c', fontWeight: 600, marginLeft: 4 }}>
-                          → {new Date(new Date(ec.lease_expiration_date).getTime() - ec.lxp_follow_up_days * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                          → {daysBeforeDate(ec.lease_expiration_date, ec.lxp_follow_up_days).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
                         </span>
                       )}
                     </div>

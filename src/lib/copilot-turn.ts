@@ -48,7 +48,7 @@ interface Common {
  * name and a length, while ids, names and flags are kept so the row is still useful
  * for "which contact did that touch". Best-effort — it never blocks a tool.
  */
-const BULK_TEXT_ARGS = new Set(['body', 'email_body', 'note', 'notes', 'message', 'prompt', 'description', 'highlights', 'values', 'fields', 'content', 'text']);
+const BULK_TEXT_ARGS = new Set(['body', 'email_body', 'note', 'notes', 'message', 'prompt', 'description', 'highlights', 'values', 'fields', 'content', 'text', 'rows']);
 
 function safeArgs(input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -147,6 +147,7 @@ export async function runConfirmedWrites(c: Common & { confirm: unknown[] }): Pr
   const clientActions: ClientAction[] = [];
   const uses: Anthropic.ToolUseBlockParam[] = [];
   const results: Anthropic.ToolResultBlockParam[] = [];
+  const downloads: string[] = [];
   for (const token of c.confirm.slice(0, MAX_CONFIRM)) {
     const call = verifyPendingWrite(token, c.ctx);
     if (!call) { confirmed.push({ summary: 'One action could not be confirmed', ok: false, error: 'That confirmation expired or was not valid — ask me again.' }); continue; }
@@ -156,8 +157,15 @@ export async function runConfirmedWrites(c: Common & { confirm: unknown[] }): Pr
     const result = await runTool(call.name, call.input, c.ctx);
     await logToolCall(c, call.name, call.input, 'executed', result);
     let err: string | undefined;
+    let kept = result;
     try {
       const p = JSON.parse(result);
+      // A new file: no model call follows a Confirm click, so the download link is written into the reply here.
+      if (typeof p?.download_url === 'string') {
+        downloads.push(`⬇ [${p.name}](${p.download_url}) — the link works for an hour; the file stays in My Drive.`);
+        const { download_url: _link, ...rest } = p;
+        kept = JSON.stringify(rest);
+      }
       if (p?.error) err = String(p.error);
       // A document edit just landed: tell the browser so an open editor reloads it live.
       else if (DOC_EDIT_TOOLS.has(call.name) && typeof p?.submission_id === 'string') clientActions.push({ type: 'doc-updated', submissionId: p.submission_id });
@@ -170,13 +178,13 @@ export async function runConfirmedWrites(c: Common & { confirm: unknown[] }): Pr
     confirmed.push({ summary, ok: !err, error: err });
     const id = `${CONFIRMED_ID_PREFIX}${crypto.randomBytes(12).toString('hex')}`;
     uses.push({ type: 'tool_use', id, name: call.name, input: historyInput(call.input) });
-    results.push({ type: 'tool_result', tool_use_id: id, content: historyResult(result) });
+    results.push({ type: 'tool_result', tool_use_id: id, content: historyResult(kept) });
   }
   if (c.confirm.length > MAX_CONFIRM) {
     const left = c.confirm.length - MAX_CONFIRM;
     confirmed.push({ summary: `${left} more action${left === 1 ? ' was' : 's were'} not run`, ok: false, error: `I run up to ${MAX_CONFIRM} at a time — ask me for the rest.` });
   }
-  const reply = confirmed.map(x => (x.ok ? `✓ ${x.summary}` : `⚠ ${x.summary} — ${x.error ?? 'did not go through'}`)).join('\n');
+  const reply = [...confirmed.map(x => (x.ok ? `✓ ${x.summary}` : `⚠ ${x.summary} — ${x.error ?? 'did not go through'}`)), ...downloads].join('\n');
   const messages: Anthropic.MessageParam[] = [
     ...c.incoming,
     ...(uses.length ? [{ role: 'assistant' as const, content: uses }, { role: 'user' as const, content: results }] : []),

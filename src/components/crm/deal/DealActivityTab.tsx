@@ -9,6 +9,7 @@ import MentionTextarea from '../MentionTextarea';
 import { listingTagLabel, type TagListing } from '@/lib/listing-tags';
 import { Icon } from './dealUi';
 import TaggedText from '../TaggedText';
+import { addDaysYmd } from '@/lib/tasks-view';
 
 type Kind = 'email' | 'call' | 'meeting' | 'stage' | 'note' | 'tag' | 'task';
 interface Item { id: string; kind: Kind; at: string; title: string; detail?: string | null; actor_id?: string | null }
@@ -222,7 +223,7 @@ function LogCall({ deal, auth, showToast, onDone, listings }: DealActivityTabPro
 
 /* ── Next step → crm_tasks via /api/crm/tasks ──────────────────────────────── */
 function NextStep({ deal, auth, showToast, onDone }: DealActivityTabProps & { auth: Record<string, string>; onDone: () => void }) {
-  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const tomorrow = addDaysYmd(1);
   const [title, setTitle] = useState('');
   const [due, setDue] = useState(tomorrow);
   const [type, setType] = useState('follow_up');

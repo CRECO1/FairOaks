@@ -21,6 +21,7 @@ import { criteriaFromRow, describeCriteria, displayName, FIT_LABEL, hasCriteria 
 import { canAct, canSee, composeMatchEmail, deliverMatchEmail, loadCandidates, loadMatchState, loadTenant, tenantNames } from '@/lib/matchmaker/server';
 import { dropWalledTasks, taskWalled, walledTaskOwners, type TaskLike } from '@/lib/task-walls';
 import { safeObjectName } from '@/lib/safe-object-name';
+import { parseSheetInput, contactValues, buildXlsx, freeFileName, SHEET_MAX_ROWS, type SheetSpec } from '@/lib/copilot-sheet';
 
 // token + origin let tools reuse the CRM's own HTTP endpoints (lease-draft, envelopes,
 // form-submissions) as the agent, so the copilot goes through the exact same auth, RBAC
@@ -479,14 +480,14 @@ export async function resolveRecord(input: Record<string, any>, ctx: AgentCtx): 
 
 // My Drive (live documents + folders). Rolled out to every role (2026-11-03). Who can open what is decided in the database
 // (crm_drive_can), not here. This stays a function so the tools can be switched off for a role in one place if ever needed.
-export const DRIVE_TOOLS = new Set(['find_drive_items', 'read_drive_doc', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc']);
+export const DRIVE_TOOLS = new Set(['find_drive_items', 'read_drive_doc', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_spreadsheet']);
 export const canUseDrive = (ctx: AgentCtx) => !!ctx.role;
-export const DRIVE_WRITE_TOOLS = new Set(['create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc']);
+export const DRIVE_WRITE_TOOLS = new Set(['create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_spreadsheet']);
 
 /** Remember / forget a standing preference. Offered only once the preferences table exists (see lib/copilot-prefs). */
 export const PREF_TOOLS = new Set(['save_preference', 'forget_preference']);
 
-export const WRITE_TOOLS = new Set(['save_preference', 'forget_preference', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_task', 'complete_task', 'add_note', 'update_deal_stage', 'generate_lease', 'start_form', 'prepare_esign', 'send_for_signature', 'send_email', 'schedule_event',
+export const WRITE_TOOLS = new Set(['create_spreadsheet', 'save_preference', 'forget_preference', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_task', 'complete_task', 'add_note', 'update_deal_stage', 'generate_lease', 'start_form', 'prepare_esign', 'send_for_signature', 'send_email', 'schedule_event',
   'create_contact', 'update_contact', 'create_property', 'update_property', 'link_property_contact', 'fill_document', 'draft_campaign', 'complete_loi', 'edit_loi',
   'create_deal', 'add_contacts_to_deal', 'remove_contacts_from_deal', 'update_deal', 'save_attachment', 'attach_exhibit_to_loi', 'remove_exhibit_from_loi', 'update_loi_exhibit', 'edit_file', 'enroll_campaign_contacts', 'duplicate_campaign',
   'save_tenant_needs', 'email_tenant_matches']);
@@ -590,8 +591,8 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { submission_id: { type: 'string' }, exhibit: { type: 'string', description: "id, 'Exhibit A', or the title" } }, required: ['submission_id', 'exhibit'] } },
   { name: 'list_deal_files', description: "List the uploaded files on a deal's Docs tab (id, name, type, size) — to find a file to attach to a letter as an exhibit, to email, or to hand to the agent with get_file_link. Read-only.",
     input_schema: { type: 'object', properties: { deal_id: { type: 'string' } }, required: ['deal_id'] } },
-  { name: 'get_file_link', description: "Get a private download link the AGENT can tap to open or save one file, right here in the chat: a saved document or Letter of Intent (submission_id — its PDF), a file on a deal (deal_file_id, from list_deal_files) or a file attached to this chat (attachment_id). The link works for 30 minutes. Give it to the agent as a markdown link, [file name](url). It is for the agent only: never put it in an email, a note, a task or a document. Read-only.",
-    input_schema: { type: 'object', properties: { submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' } } } },
+  { name: 'get_file_link', description: "Get a private download link the AGENT can tap to open or save one file, right here in the chat: a saved document or Letter of Intent (submission_id — its PDF), a file on a deal (deal_file_id, from list_deal_files) a file attached to this chat (attachment_id), or a file in My Drive such as a spreadsheet you made (drive_file_id, from create_spreadsheet or find_drive_items). The link works for 30 minutes (an hour for a My Drive file). Give it to the agent as a markdown link, [file name](url). It is for the agent only: never put it in an email, a note, a task or a document. Read-only.",
+    input_schema: { type: 'object', properties: { submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' }, drive_file_id: { type: 'string' } } } },
   { name: 'save_attachment', description: "File a document the agent attached to this chat onto a DEAL's Docs tab or a PROPERTY's documents (use the attachment id shown as 'id …' next to the file in the conversation). Deals accept PDF, Word and JPG/PNG/WebP; properties accept those plus Excel, CSV and text. Skips it if the identical file is already there. WRITE — confirm with the agent first; pass exactly one of deal_id / listing_id.",
     input_schema: { type: 'object', properties: { attachment_id: { type: 'string', description: 'The 10-character id from the attachment header, e.g. 3fa9c1d20b' }, deal_id: { type: 'string' }, listing_id: { type: 'string' }, name: { type: 'string', description: 'Optional new file name (keep the extension).' } }, required: ['attachment_id'] } },
   { name: 'add_contacts_to_deal', description: "Pull one or more existing contacts onto a deal: they are tagged on it (the deal then shows on their record). Optionally make one of them the deal's primary client — the previous primary stays tagged, nothing is lost. WRITE — confirm with the agent first.",
@@ -711,6 +712,12 @@ export const TOOLS: Anthropic.Tool[] = [
     }, required: ['submission_id'] } },
   { name: 'find_drive_items', description: "Look around My Drive (the team's folders of live documents): with no arguments it returns every folder path plus what is at the top level; pass folder_id to list one folder's contents, or query to search folder names, document titles and document text. Use it before creating anything, to check the folder or document doesn't already exist and to find the right place for a new one. Read-only.",
     input_schema: { type: 'object', properties: { query: { type: 'string', description: 'Search text (2+ characters)' }, folder_id: { type: 'string', description: 'List this folder (id from an earlier result)' } } } },
+  { name: 'create_spreadsheet', description: "Make a real Excel (.xlsx) file the agent can download: when they ask for an Excel, a spreadsheet or a sheet of results. It is saved in My Drive (private to the agent at the top level; in a folder, it takes that folder's sharing) and a download link appears in the chat after they confirm. This is the ONLY way to make a spreadsheet: anything written by running code is thrown away and never reaches them. For properties from the PROPERTY DB (search_property_db), pass `property_search` with the same criteria you searched with and NO columns or rows: the file is built from the records with every match and the brokers' exact names and numbers. For anything else give `columns` and `rows`, using only values returned by tools in this chat or given by the agent, leaving a cell empty when you don't know it. Not for exporting the contact book. WRITE — confirm with the agent first.",
+    input_schema: { type: 'object', properties: { title: { type: 'string', description: 'File name without .xlsx' }, columns: { type: 'array', items: { type: 'string' }, description: 'Column headings' },
+      rows: { type: 'array', items: { type: 'array', items: { type: ['string', 'number', 'null'] } }, description: 'One array per row, values in the same order as columns. Phone numbers as text; a link as the full URL.' },
+      notes: { type: 'string', description: 'Optional line under the table, e.g. where the data came from and that availability is not confirmed' },
+      property_search: { type: 'object', description: 'Instead of columns/rows: a Property DB search, same fields as search_property_db', properties: { deal_type: { type: 'string', enum: ['lease', 'sale'] }, asset_types: { type: 'array', items: { type: 'string' } }, areas: { type: 'array', items: { type: 'string' } }, size_min: { type: 'number' }, size_max: { type: 'number' }, price_min: { type: 'number' }, price_max: { type: 'number' }, rate_max: { type: 'number' } } },
+      folder_path: { type: 'string', description: 'Only if the agent names an EXISTING My Drive folder' } }, required: ['title'] } },
   { name: 'create_drive_folder', description: "Create a folder in My Drive (and any missing levels above it). A new top-level folder is private to an agent (only them) until they share it; inside an existing folder it takes that folder's sharing. Give the full path, e.g. \"Agent Training\" or \"Agent Training/Leasing\" — levels that already exist are reused, so it is safe to name an existing parent. Use it when the agent asks for a folder on its own; when you are about to create a document, create_drive_doc's folder_path creates the folders for you. WRITE — confirm with the agent first.",
     input_schema: { type: 'object', properties: { path: { type: 'string', description: 'Folder path, levels separated by "/"' } }, required: ['path'] } },
   { name: 'create_drive_doc', description: "Write a new live document into My Drive and put it in a folder, so whoever can see that folder can open it and edit it together. Write the WHOLE document yourself in `content` as markdown: # / ## / ### headings, paragraphs, **bold**, *italic*, [links](https://…), - bullet lists (nest with indentation), 1. numbered lists, - [ ] checklists (- [x] ticked), > quotes, | tables |, --- rules. No placeholder text and no invented facts, figures, names or legal terms — use what the agent told you or what the CRM records say, and leave a clearly marked blank (e.g. “____”) for anything unknown. Documents carry the CRECO letterhead (logo header and footer, also on the PDF) unless letterhead is false. Sharing: a document in an existing folder takes that folder's sharing; at the top level, or in a folder the agent just created, an agent's document is private to them until they share it from My Drive. Check find_drive_items first so you don't duplicate a document or folder. WRITE — confirm with the agent first.",
@@ -855,6 +862,71 @@ async function liveDocsOn(db: SupabaseClient, col: 'deal_id' | 'client_id', card
     const { data } = await db.from('crm_drive_doc_links').select('crm_drive_docs(id, title, updated_at, trashed_at)').eq(col, cardId);
     return (data ?? []).flatMap(l => { const raw = l.crm_drive_docs as unknown as { id: string; title: string; updated_at: string; trashed_at: string | null } | Array<{ id: string; title: string; updated_at: string; trashed_at: string | null }> | null; const d = Array.isArray(raw) ? raw[0] : raw; return d && !d.trashed_at ? [{ id: d.id, title: d.title, updated_at: d.updated_at }] : []; });
   } catch { return []; }
+}
+
+/**
+ * A spreadsheet must not become a way round the contact-export approval: refused when it carries the email
+ * addresses or phone numbers of more than a short list of CRM contacts.
+ */
+const SHEET_CONTACT_LIMIT = 25;
+async function sheetExportBlock(db: SupabaseClient, ctx: AgentCtx, spec: SheetSpec): Promise<string | null> {
+  const { emails, phones } = contactValues(spec);
+  if (emails.length <= SHEET_CONTACT_LIMIT && phones.length <= SHEET_CONTACT_LIMIT) return null;
+  const wantEmail = new Set(emails), wantPhone = new Set(phones);
+  const matched = new Set<string>();
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await scoped(db.from('crm_clients').select('id, email, extra_emails, phone, cell_phone'), ctx).order('id').range(from, from + 999);
+    if (error) return 'I could not check that list against the contact book, so nothing was made. Try again.';
+    for (const c of (data ?? []) as Array<{ id: string; email: string | null; extra_emails: unknown; phone: string | null; cell_phone: string | null }>) {
+      const hit = [c.email, ...(Array.isArray(c.extra_emails) ? c.extra_emails : [])].some(e => typeof e === 'string' && wantEmail.has(e.trim().toLowerCase()))
+        || [c.phone, c.cell_phone].some(p => p && wantPhone.has(p.replace(/\D/g, '').slice(-10)));
+      if (hit) matched.add(c.id);
+    }
+    if ((data ?? []).length < 1000) break;
+  }
+  if (matched.size <= SHEET_CONTACT_LIMIT) return null;
+  return `That sheet holds the details of more than ${SHEET_CONTACT_LIMIT} CRM contacts, which counts as a contact export. Exports need the owner’s approval in the CRM, so nothing was made. Tell the agent.`;
+}
+
+/**
+ * The rows for a spreadsheet of Property DB matches, built here from the records: every match (a search shows the
+ * model only 15) with the broker's name and number copied exactly rather than retyped.
+ */
+async function propertySheetInput(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<Record<string, unknown> | { error: string }> {
+  const need = needFromInput(input.property_search ?? {});
+  if (!needHasCriteria(need)) return { error: 'property_search needs at least one thing to search on: a property type, a size, a budget or an area.' };
+  const all = matchProperties(need, await loadCandidates(db, ctx.businessUnit ?? 'commercial'));
+  if (!all.length) return { error: 'Nothing in the Property DB matches that search, so there is nothing to put in a spreadsheet.' };
+  const shown = all.slice(0, SHEET_MAX_ROWS);
+  // Some feeds write "Not available" where they have nothing: an empty cell reads better and can't pass for a broker's name.
+  const known = (v: unknown) => (/^(not available|n\/a|unknown|none)$/i.test(String(v ?? '').trim()) ? '' : String(v ?? ''));
+  const rows = shown.map(r => {
+    const p = r.property;
+    const sf = p.available_sf ?? p.size_sf ?? null;
+    const land = /land/i.test(`${p.asset_type ?? ''} ${p.property_subtype ?? ''}`);
+    return [propertyTitle(p), p.city ?? '', sf, land && sf ? Math.round((sf / 43560) * 100) / 100 : null, p.sale_price ?? null, p.asking_rate ?? '',
+      known(p.listing_company), known(p.listing_agent_name), known(p.listing_agent_phone), FIT_LABEL[r.fit], r.caveats.join('; '),
+      sourceLabel(p), String(p.date_listed ?? p.created_at ?? '').slice(0, 10), p.listing_url || p.flyer_url || p.brochure_url || ''];
+  });
+  const count = all.length > shown.length ? `The best ${shown.length} of ${all.length} matches` : `All ${all.length} matches`;
+  return {
+    title: input.title, folder_path: input.folder_path,
+    columns: ['Address', 'City', 'Size SF', 'Acres', 'Sale price', 'Asking rate', 'Brokerage', 'Broker', 'Broker phone', 'Fit', 'To confirm', 'Source', 'Listed / added', 'Link'],
+    rows,
+    notes: `${count} for: ${describeCriteria(need)}. Made ${chicagoDateUS()}. From the Property DB (broker emails and marketplace alerts): availability is not confirmed. Check size and area on any row not marked a good fit. ${String(input.notes ?? '')}`.trim(),
+  };
+}
+
+/** What create_spreadsheet will write, checked. Used before the confirmation card, for the card, and again on Confirm. */
+async function resolveSheet(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<SheetSpec | { error: string }> {
+  const fromDb = !!input.property_search;
+  const raw = fromDb ? await propertySheetInput(db, ctx, input) : input;
+  if ('error' in raw) return raw as { error: string };
+  const spec = parseSheetInput(raw);
+  if ('error' in spec) return spec;
+  // Rows built from the Property DB are listings, not the contact book.
+  const blocked = fromDb ? null : await sheetExportBlock(db, ctx, spec);
+  return blocked ? { error: blocked } : spec;
 }
 
 async function resolveDriveFolder(ctx: AgentCtx, a: { folder_id?: unknown; folder_path?: unknown }, create: boolean): Promise<{ id: string | null; path: string; created: string[] } | { error: string }> {
@@ -1529,7 +1601,35 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         }
         return j(errs.length ? { error: errs.join('; '), done } : { ok: true, done, note: 'It is the live document itself, so edits show on the card right away.' });
       }
+      case 'create_spreadsheet': {
+        if (!canUseDrive(ctx)) return j({ error: DRIVE_UNAVAILABLE });
+        const spec = await resolveSheet(db, ctx, input);
+        if ('error' in spec) return j({ error: spec.error });
+        const f = await resolveDriveFolder(ctx, { folder_path: input.folder_path }, false);
+        if ('error' in f) return j({ error: f.error });
+        const bytes = await buildXlsx(spec);
+        // A second "Land" in the same folder is numbered, so the two can be told apart.
+        const here = await crmFetch(ctx, `/api/crm/drive?view=folder&folder=${f.id ?? 'root'}`, 'GET', null);
+        const fileName = freeFileName(spec.fileName, (here.data?.files ?? []).map((x: any) => String(x.name)));
+        // The same three steps as an upload from the My Drive screen, as the agent, so its access rules apply.
+        const where = { filename: fileName, parent_id: f.id, private: true };
+        const pre = await crmFetch(ctx, '/api/crm/drive/upload', 'POST', { action: 'presign', size: bytes.length, ...where });
+        if (!pre.ok || !pre.data?.uploadUrl) return j({ error: pre.data?.error || 'Could not save the spreadsheet' });
+        const put = await fetch(pre.data.uploadUrl, { method: 'PUT', headers: { 'Content-Type': pre.data.contentType }, body: new Uint8Array(bytes) });
+        if (!put.ok) return j({ error: 'The spreadsheet could not be uploaded — try again.' });
+        const done = await crmFetch(ctx, '/api/crm/drive/upload', 'POST', { action: 'confirm', storagePath: pre.data.storagePath, ...where });
+        const file = done.data?.file;
+        if (!done.ok || !file?.id) return j({ error: done.data?.error || 'Could not save the spreadsheet' });
+        await logCopilot(db, ctx, `Made the spreadsheet “${fileName}” (${spec.rows.length} rows) in My Drive`);
+        const link = await crmFetch(ctx, `/api/crm/drive/file/${file.id}?download=1`, 'GET', null);
+        return j({ ok: true, drive_file_id: file.id, name: fileName, rows: spec.rows.length, folder: f.path || 'top level', private: file.visibility === 'private', ...(link.ok && link.data?.url ? { download_url: link.data.url } : { note: 'The file is saved, but the download link could not be made. Say it is in My Drive.' }) });
+      }
       case 'get_file_link': {
+        if (input.drive_file_id) {
+          const r = await crmFetch(ctx, `/api/crm/drive/file/${encodeURIComponent(String(input.drive_file_id))}?download=1`, 'GET', null);
+          if (!r.ok || !r.data?.url) return j({ error: r.data?.error || 'That file is not available' });
+          return j({ ok: true, name: r.data.name, url: r.data.url, works_for_minutes: 60, note: 'Give the agent this as a markdown link — [file name](url) — and say it works for an hour. It is for the agent only: never put it in an email, note, task or document.' });
+        }
         const loc = await locateFile(db, ctx, input);
         if ('error' in loc) return j({ error: loc.error });
         const { data, error } = await db.storage.from(loc.bucket).createSignedUrl(loc.path, 30 * 60, { download: asciiName(loc.name) });
@@ -2108,6 +2208,13 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
 const MEETING_WORDS = /\b(invit(e|ation)|tour|showing|walk-?through|site walk|site visit|meeting|lunch|appointment)\b/i;
 const WHEN_WORDS = /\b(\d{1,2}(:\d{2})?\s*(a\.?m\.?|p\.?m\.?)|tomorrow|tonight|today|mon(day)?|tue(s(day)?)?|wed(nesday)?|thu(r(s(day)?)?)?|fri(day)?|sat(urday)?|sun(day)?)\b/i;
 export async function precheckWrite(name: string, input: Record<string, any>, ctx: AgentCtx): Promise<string | null> {
+  if (name === 'create_spreadsheet') {
+    const spec = await resolveSheet(admin(), ctx, input);
+    if ('error' in spec) return JSON.stringify({ error: spec.error });
+    if (!input.folder_path) return null;
+    const f = await resolveDriveFolder(ctx, { folder_path: input.folder_path }, false);
+    return 'error' in f ? JSON.stringify({ error: f.error }) : null;
+  }
   if (name === 'save_tenant_needs' || name === 'email_tenant_matches') {
     // Fail before the confirmation card, not after the agent has clicked it.
     const { row } = await loadTenant(admin(), String(input.contact_id ?? ''));
@@ -2147,6 +2254,14 @@ async function describeWriteRichBase(name: string, input: Record<string, any>, c
     if (input.op === 'replace_text') return `${base}\n\n— Replace —\n${trim(String(input.find ?? ''), 700)}\n\n— With —\n${trim(String(input.replace ?? ''), 700)}\n\nA “Before Copilot edit” version is saved first, so you can undo this from Version history.`;
     const body = String(input.content ?? '').trim();
     return `${base}\n\n${trim(body, 1500)}${body.length > 1500 ? `\n… (${body.length.toLocaleString()} characters in all)` : ''}\n\nA “Before Copilot edit” version is saved first, so you can undo this from Version history.`;
+  }
+  if (name === 'create_spreadsheet') {
+    const spec = await resolveSheet(admin(), ctx, input).catch(() => ({ error: 'no preview' }));
+    if (!('error' in spec)) {
+      const preview = spec.rows.slice(0, 12).map((r, i) => `${i + 1}. ${r.filter(v => v !== '' && !/^https?:/i.test(String(v))).join(' · ').slice(0, 220)}`).join('\n');
+      const more = spec.rows.length > 12 ? `\n… and ${spec.rows.length - 12} more rows` : '';
+      return `${describeWrite(name, input)}\n\n${spec.rows.length} row${spec.rows.length === 1 ? '' : 's'}. Columns: ${spec.columns.join(' | ')}\n${preview}${more}${spec.notes ? `\n\nNote on the sheet: ${spec.notes}` : ''}`;
+    }
   }
   if (name === 'create_drive_doc') {
     const body = String(input.content ?? '').trim();
@@ -2358,6 +2473,7 @@ export function describeWrite(name: string, input: Record<string, any>): string 
     case 'remove_contacts_from_deal': return `Remove ${(input.contact_ids ?? []).length} contact${(input.contact_ids ?? []).length === 1 ? '' : 's'} from the deal`;
     case 'update_deal': return `Update the deal: ${valueList(input, ['deal_id']) || 'details'}`;
     case 'generate_lease': return `Generate & file the lease${input.values?.tenant_name ? ` for ${input.values.tenant_name}${input.values.suite ? `, suite ${input.values.suite}` : ''}` : ''}`;
+    case 'create_spreadsheet': return `📊 Make the Excel file “${input.title}”${input.property_search ? ' of the Property DB matches' : ''} and save it in ${input.folder_path ? `My Drive “${input.folder_path}” (shared like that folder)` : 'My Drive, private to you'}`;
     case 'create_drive_folder': return `📁 Create the My Drive folder “${input.path}” (missing levels are created; sharing follows the folder it goes in)`;
     case 'create_drive_doc': return `📄 Create the live My Drive document “${input.title}” ${input.folder_path ? `in “${input.folder_path}”` : input.folder_id ? 'in the chosen folder' : 'at the top level'} — sharing follows the folder${input.letterhead === false ? '' : ', with the CRECO letterhead'}${input.deal_id || input.contact_id ? `, and show it live on ${input.deal_id ? 'the deal’s Docs tab' : ''}${input.deal_id && input.contact_id ? ' and ' : ''}${input.contact_id ? 'the contact’s card' : ''}` : ''}`;
     case 'edit_drive_doc': return input.op === 'append' ? '✏️ Add text to the end of a My Drive document' : input.op === 'rewrite' ? '✏️ Rewrite a whole My Drive document (a “Before Copilot edit” version is saved first)' : '✏️ Replace a passage in a My Drive document';

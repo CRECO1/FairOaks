@@ -5,6 +5,7 @@ import MentionTextarea, { parseMentionIds, parseMentionContactIds } from '@/comp
 import type { TagListing } from '@/lib/listing-tags';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import EmailProspects from '@/components/crm/EmailProspects';
+import { daysUntilDate } from '@/lib/date-only';
 
 // The property's rent roll — one editable row per suite, replacing the Excel master
 // (rent roll + suite directory + mailbox/key log were all keyed by suite, so they're
@@ -35,7 +36,7 @@ const money = (n?: number | null) => (n === null || n === undefined || n === '' 
 // spreadsheet used, so the sheet's red/orange/yellow key still reads the same.
 function leaseStatus(exp?: string | null): { label: string; bg: string; color: string } | null {
   if (!exp) return null;
-  const days = Math.floor((new Date(exp + 'T00:00:00').getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
+  const days = daysUntilDate(exp);
   if (days < 0) return { label: 'Expired', bg: 'var(--k-fee2e2)', color: 'var(--k-b91c1c)' };
   if (days <= 60) return { label: `${days}d left`, bg: 'var(--k-fee2e2)', color: 'var(--k-b91c1c)' };
   if (days <= 90) return { label: '61-90 days', bg: 'var(--k-ffedd5)', color: 'var(--k-c2410c)' };
@@ -408,7 +409,7 @@ export default function RentRoll({ listingId, listingName, authToken, isAdmin, c
     const occSf = occ.reduce((s, r) => s + (Number(r.size_sf) || 0), 0);
     const mo = occ.reduce((s, r) => s + (Number(r.monthly_rent) || 0), 0);
     const yr = occ.reduce((s, r) => s + (Number(r.annual_rent) || Number(r.monthly_rent || 0) * 12), 0);
-    const in12 = occ.filter(r => { if (!r.lease_expiration) return false; const d = (new Date(r.lease_expiration).getTime() - Date.now()) / 86400000; return d < 365; });
+    const in12 = occ.filter(r => !!r.lease_expiration && daysUntilDate(r.lease_expiration) < 365);
     const upcoming = rows.filter(r => !r.is_backup && tenancy.get(r)?.status === 'upcoming' && !isVacant(r));
     const upMo = upcoming.reduce((s, r) => s + (Number(r.monthly_rent) || 0), 0);
     return { occ: occ.length, vac: vac.length, sf, occSf, mo, yr, in12: in12.length, in12Sf: in12.reduce((s, r) => s + (Number(r.size_sf) || 0), 0), upcoming: upcoming.length, upMo };
