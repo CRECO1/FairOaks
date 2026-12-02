@@ -12,7 +12,7 @@ import { listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts
 // send route files the email under the matching CRM contact (or creates one), so it is still logged,
 // tracked and shown on that contact's card.
 
-export type ComposeRequest = { nonce: number; to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null } | null;
+export type ComposeRequest = { nonce: number; to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; gmailDraftId?: string; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null } | null;
 
 export default function ComposeDock(props: {
   request: ComposeRequest;
@@ -152,6 +152,7 @@ export default function ComposeDock(props: {
       window.dispatchEvent(new Event('crm-scheduled-changed'));
       if (bodyRef.current) bodyRef.current.innerHTML = '';
       setOpen(false); setAttachments([]); setCrmFiles([]);
+      void dropGmailOriginal(request?.gmailDraftId);
     } catch (err) {
       console.error(err);
       props.notify('Could not schedule it — check your connection and try again');
@@ -160,7 +161,14 @@ export default function ComposeDock(props: {
     }
   }
 
+  // A Gmail draft opened here with "Edit here" is a copy: once the copy is sent or scheduled, discard the original so it doesn't linger in Drafts.
+  async function dropGmailOriginal(id?: string) {
+    if (!id) return;
+    try { const r = await fetch(`/api/gmail/drafts?id=${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${props.accessToken}` } }); if (r.ok) window.dispatchEvent(new Event('crm-gmail-drafts-changed')); } catch { /* it stays in Gmail drafts; discard it by hand */ }
+  }
+
   async function send() {
+    const gmailDraftId = request?.gmailDraftId;
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
     setSending(true);
@@ -190,6 +198,7 @@ export default function ComposeDock(props: {
       props.notify(json.followUp?.due ? `Message sent · reminder set for ${json.followUp.label}` : 'Message sent');
       if (bodyRef.current) bodyRef.current.innerHTML = '';
       setOpen(false); setAttachments([]); setCrmFiles([]);
+      void dropGmailOriginal(gmailDraftId);
       props.onSent();
     } catch (err) {
       console.error(err);

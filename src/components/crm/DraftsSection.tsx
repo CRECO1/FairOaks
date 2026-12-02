@@ -43,7 +43,7 @@ const STALE_DAYS = 3;
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 export type GmailDraftRow = { id: string; messageId: string; to: string; cc: string; subject: string; snippet: string; date: number; files: Array<{ name: string; size: number }> };
-export type GmailDraftBody = { to: string; cc: string; bcc: string; subject: string; html: string; files: Array<{ name: string; size: number }> };
+export type GmailDraftBody = { id?: string; to: string; cc: string; bcc: string; subject: string; html: string; files: Array<{ name: string; size: number }> };
 
 type Item =
   | { src: 'crm'; key: string; at: number; d: EmailDraft }
@@ -186,7 +186,7 @@ export default function DraftsSection({ isMobile, onResume, nameFor, onEditGmail
       const r = await fetch(`/api/gmail/drafts?id=${encodeURIComponent(g.id)}`, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.draft) { notify?.(j.error ?? 'Could not open that draft.'); return; }
-      onEditGmail(j.draft as GmailDraftBody);
+      onEditGmail({ ...(j.draft as GmailDraftBody), id: g.id });
     } finally { setBusy(null); }
   };
   const tick = (key: string, idx: number, range: boolean) => setSel(prev => {

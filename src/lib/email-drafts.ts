@@ -19,6 +19,7 @@ export type EmailDraft = {
 const LOCAL = 'crm_email_drafts_v2';
 const SYNCED = 'crm_email_drafts_synced_v2';
 const EVENT = 'crm-drafts-changed';
+const PENDING_DEL = 'crm_email_drafts_pending_delete_v2'; // deletes the server has not confirmed yet (retried on every sync)
 
 let authToken = '';
 let serverReady: boolean | null = null; // null = not asked yet, false = table not created yet
@@ -30,6 +31,8 @@ const readAll = (): Record<string, EmailDraft> => { try { const v = JSON.parse(l
 const writeAll = (m: Record<string, EmailDraft>) => { try { localStorage.setItem(LOCAL, JSON.stringify(m)); } catch { /* storage full or blocked */ } };
 const readSynced = (): string[] => { try { const v = JSON.parse(localStorage.getItem(SYNCED) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const writeSynced = (k: string[]) => { try { localStorage.setItem(SYNCED, JSON.stringify([...new Set(k)])); } catch { /* ignore */ } };
+const readPending = (): string[] => { try { const v = JSON.parse(localStorage.getItem(PENDING_DEL) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
+const writePending = (k: string[]) => { try { localStorage.setItem(PENDING_DEL, JSON.stringify([...new Set(k)])); } catch { /* ignore */ } };
 const changed = () => { try { window.dispatchEvent(new Event(EVENT)); } catch { /* ignore */ } };
 const headers = (): Record<string, string> => (authToken ? { Authorization: `Bearer ${authToken}`, 'Content-Type': 'application/json' } : { 'Content-Type': 'application/json' });
 
@@ -59,6 +62,7 @@ async function pushOne(d: EmailDraft) {
 export function saveDraft(d: Omit<EmailDraft, 'updatedAt'>) {
   const full: EmailDraft = { ...d, updatedAt: Date.now() };
   const all = readAll(); all[d.key] = full; writeAll(all);
+  writePending(readPending().filter(k => k !== d.key)); // written again after a delete: it is wanted
   changed();
   void pushOne(full);
 }
@@ -70,13 +74,24 @@ export function deleteDraft(key: string) {
   writeSynced(readSynced().filter(k => k !== key));
   changed();
   if (serverReady === false) return;
-  void fetch(`/api/crm/email-drafts?key=${encodeURIComponent(key)}`, { method: 'DELETE', headers: headers() }).catch(() => {});
+  writePending([...readPending(), key]);
+  void serverDelete(key);
+}
+
+// Ask the server to drop a draft; only when it says yes is the delete forgotten. A timeout leaves it queued, so the
+// next sync retries it instead of pulling the sent draft back from the server.
+async function serverDelete(key: string): Promise<void> {
+  try {
+    const r = await fetch(`/api/crm/email-drafts?key=${encodeURIComponent(key)}`, { method: 'DELETE', headers: headers() });
+    if (r.ok) writePending(readPending().filter(k => k !== key));
+  } catch { /* offline or timed out — stays queued */ }
 }
 
 // Pull the server's drafts into the local cache (newer wins), push up any that only exist here, and drop
 // ones another device deleted. Safe to call often.
 export async function syncDrafts(): Promise<void> {
   if (!authToken) return;
+  await Promise.all(readPending().map(serverDelete));
   try {
     const r = await fetch('/api/crm/email-drafts', { headers: headers() });
     if (!r.ok) return;
@@ -88,7 +103,9 @@ export async function syncDrafts(): Promise<void> {
     const synced = new Set(readSynced());
     const remoteKeys = new Set<string>();
     let dirty = false;
+    const pendingDel = new Set(readPending());
     for (const d of remote) {
+      if (pendingDel.has(d.draft_key)) continue; // deleted here; the server has not caught up yet
       remoteKeys.add(d.draft_key);
       const t = new Date(d.updated_at).getTime();
       const mine = local[d.draft_key];
