@@ -1,6 +1,7 @@
 import { tagLeadNotes } from '@/lib/lead-listing-tag';
 import { resolveClientIp } from '@/lib/client-ip';
 import { NextRequest, NextResponse } from 'next/server';
+import { newLeadHold } from '@/lib/lead-hold';
 import { createLeadFollowUpTask } from '@/lib/lead-followup';
 import { fairOaksEmail } from '@/lib/fair-oaks-email';
 import { maybeAutoEnrollLead } from '@/lib/lead-autoenroll';
@@ -230,6 +231,7 @@ export async function POST(req: NextRequest) {
               page_path: attr.page_path, page_title: attr.page_title,
               surface: attr.surface, geo: attr.geo, device: attr.device,
               channel: attr.channel,
+              ...(await newLeadHold(supabaseAdmin)),   // every new lead stops with the broker first (lib/lead-hold.ts)
               journey: attr.journey, time_on_site_sec: attr.time_on_site_sec, page_views: attr.page_views,
               visitor_id: attr.visitor_id, visit_count: attr.visit_count, first_touch: attr.first_touch, click_ids: attr.click_ids, env: attr.env,
               lead_site: 'fairoaksrealtygroup.com',

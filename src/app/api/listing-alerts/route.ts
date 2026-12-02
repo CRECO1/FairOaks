@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { newLeadHold } from '@/lib/lead-hold';
 import { resolveClientIp } from '@/lib/client-ip';
 import { createLeadFollowUpTask } from '@/lib/lead-followup';
 import { createClient } from '@supabase/supabase-js';
@@ -196,6 +197,7 @@ export async function POST(req: NextRequest) {
             surface: attr.surface, geo: attr.geo, device: attr.device,
             channel: attr.channel,
             lead_site: 'fairoaksrealtygroup.com',
+            ...(await newLeadHold(admin)),   // every new lead stops with the broker first (lib/lead-hold.ts)
           }]).select('id').single();
 
           if (crmErr) {

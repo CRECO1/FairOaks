@@ -7,7 +7,7 @@ import { decryptToken, encryptToken } from '@/lib/token-crypto';
 import { resolveActionPlanFrom } from '@/lib/action-plan-from';
 import { newTrackingId, withOpenPixel, unsubscribeUrlFor } from '@/lib/email-tracking';
 import { emailLeadOwner, type OwnerProfile } from '@/lib/email-lead-owner';
-import { heldLeadOwner } from '@/lib/lead-hold';
+import { heldLeadOwner, newLeadHold } from '@/lib/lead-hold';
 import { extractEmailText } from '@/lib/gmail-body';
 import { formatLeadEmail } from '@/lib/lead-email-text';
 import { tagLeadNotes } from '@/lib/lead-listing-tag';
@@ -676,6 +676,7 @@ async function importDirectInquiries(
         lead_source: 'Email — Direct inquiry', prospect_status: 'new',
         notes: tagged.notes, tagged_listing_ids: tagged.tagged_listing_ids,
         business_unit: 'commercial', tags: ['auto-imported', 'direct-inquiry'],
+        ...(await newLeadHold(supabase)),   // every new lead stops with the broker first (lib/lead-hold.ts)
       }]).select('id').single();
       const clientId = newClient?.id as string | undefined;
       if (insertErr || !clientId) { console.error('[email-leads] direct inquiry: contact insert failed', { messageId, subject, error: insertErr }); continue; }
@@ -844,6 +845,7 @@ export async function POST(req: import('next/server').NextRequest) {
             tagged_listing_ids: leadNotes.tagged_listing_ids,
             business_unit,
             tags:             ['auto-imported'],
+            ...(await newLeadHold(supabase)),   // every new lead stops with the broker first (lib/lead-hold.ts)
           }]).select('id').single();
 
           clientId = newClient?.id ?? null;

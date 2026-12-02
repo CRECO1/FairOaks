@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { newLeadHold } from '@/lib/lead-hold';
 import { resolveClientIp } from '@/lib/client-ip';
 import { maybeAutoEnrollLead } from '@/lib/lead-autoenroll';
 import { createClient } from '@supabase/supabase-js';
@@ -134,6 +135,7 @@ export async function POST(req: NextRequest) {
               referrer: attr.referrer, landing_page: attr.landing_page,
               page_path: attr.page_path, page_title: attr.page_title,
               surface: attr.surface, geo: attr.geo, device: attr.device, channel: attr.channel,
+              ...(await newLeadHold(supabaseAdmin)),   // every new lead stops with the broker first (lib/lead-hold.ts)
             }]).select('id').single().then(async ({ data: created }) => {
               // Welcome sequence: off unless LEAD_AUTOENROLL_UNITS names this unit.
               if (created?.id) await maybeAutoEnrollLead(supabaseAdmin, { clientId: created.id, agentId: adminId ?? null, businessUnit: unit as 'commercial' | 'residential' });

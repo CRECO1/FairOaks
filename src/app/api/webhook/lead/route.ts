@@ -27,6 +27,7 @@
 
 import { tagLeadNotes } from '@/lib/lead-listing-tag';
 import { NextRequest, NextResponse } from 'next/server';
+import { newLeadHold } from '@/lib/lead-hold';
 import { createLeadFollowUpTask, isSameSubmission, isSubscriptionLead } from '@/lib/lead-followup';
 import { maybeAutoEnrollLead } from '@/lib/lead-autoenroll';
 import { createClient } from '@supabase/supabase-js';
@@ -281,6 +282,7 @@ export async function POST(req: NextRequest) {
       ...(size_range ? { size_range } : {}),
       ...(city ? { city } : {}),
       ...(state ? { state } : {}),
+      ...(await newLeadHold(supabase)),   // every new lead stops with the broker first, whatever its source (lib/lead-hold.ts)
     }]).select('id').single();
     if (insertErr || !newClient) {
       // Fail loud so the web form / Zapier retries instead of dropping the lead
