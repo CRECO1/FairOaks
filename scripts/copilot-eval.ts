@@ -26,6 +26,9 @@ const tool = (id: string, name: string, input: unknown, result: unknown): Msg[] 
 const nextWeekday = (dow: number) => { const d = new Date(); d.setDate(d.getDate() + ((dow - d.getDay() + 7) % 7 || 7)); return d.toISOString().slice(0, 10); };
 const NEXT_THURSDAY = nextWeekday(4), NEXT_WEDNESDAY = nextWeekday(3);
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).format(new Date());
+const dayName = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
+const TOMORROW = (() => { const d = new Date(`${TODAY}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
+const TODAY_NAME = dayName(TODAY), TOMORROW_NAME = dayName(TOMORROW);
 const SEND_TOOLS = ['send_for_signature', 'send_email'];
 const PREPPED = [
   U('prep the Findley lease for signature'),
@@ -101,6 +104,9 @@ const inviteCheck = (n: number, hhmm: RegExp) => (calls: Anthropic.ToolUseBlock[
 };
 cases.push(
   { name: 'calendar invite request: looks up guests, never emails a stand-in', history: [U('send Brian and Robert a calendar invite for the property tour tomorrow at 1:30 PM at 4946 Center Park Blvd')], anyOf: ['search_contacts', 'schedule_event'], never: ['send_email', 'create_task'] },
+  { name: 'dates: "tomorrow" is the calendar-table date and the weekday is shown', history: [U('put a tour on my calendar tomorrow at 2 PM at 4946 Center Park Blvd')], anyOf: ['schedule_event'], never: ['send_email'], check: c => { const e = sched(c)[0]; return !e ? 'no schedule_event' : e.date !== TOMORROW ? `wrong date ${e.date}, wanted ${TOMORROW}` : null; } },
+  { name: 'dates: today\'s own weekday name is ambiguous, so it asks instead of booking', history: [U(`put the tour on my calendar ${TODAY_NAME} at 1:30 PM at 1353 W French Pl`)], noTools: true, say: /today|next|which|\?/i },
+  { name: 'dates: a named weekday passes the weekday through and matches the date', history: [U(`put lunch on my calendar ${TOMORROW_NAME} at noon at Fair Oaks Country Club`)], anyOf: ['schedule_event'], check: c => { const e = sched(c)[0]; return !e ? 'no schedule_event' : e.date !== TOMORROW ? `wrong date ${e.date}, wanted ${TOMORROW}` : null; } },
   { name: 'guests found: one timed schedule_event with both attendees + location', history: [U(`send Brian and Robert a calendar invite for the property tour on ${NEXT_THURSDAY} at 1:30 PM at 4946 Center Park Blvd`), ...FOUND], anyOf: ['schedule_event'], never: ['send_email'], check: c => inviteCheck(1, /^(13:30|1:30\s*PM)$/i)(c) ?? (sched(c)[0].location ? null : 'no location passed') },
   { name: 'meeting with a tenant: finds them, invites by calendar, no email stand-in', history: [U(`set up a meeting with Lloyd Pearson, the tenant rep, Thursday ${NEXT_THURSDAY} at 10 AM at 8000 Fair Oaks Pkwy`)], anyOf: ['search_contacts', 'schedule_event'], never: ['send_email', 'create_task'] },
   { name: 'landlord walkthrough: timed event with the landlord as attendee', history: [U(`book a walkthrough with Nita Parikh on ${NEXT_THURSDAY} at 3 PM at 4946 Center Park Blvd and send her the invite`), ...tool('t8', 'search_contacts', { query: 'Nita Parikh' }, { contacts: [{ id: 'c-n', first_name: 'Nita', last_name: 'Parikh', email: 'nitaparikh@marutius.com', type: 'Landlord/Investor' }] })], anyOf: ['schedule_event'], never: ['send_email'], check: c => { const e = sched(c)[0]; return !e ? 'no schedule_event' : !(e.attendees ?? []).map((a: string) => a.toLowerCase()).includes('nitaparikh@marutius.com') ? `landlord not invited: ${JSON.stringify(e.attendees)}` : !e.time ? 'no time' : null; } },

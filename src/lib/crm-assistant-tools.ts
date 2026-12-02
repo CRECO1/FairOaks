@@ -2,6 +2,7 @@
 // runs server-side as the signed-in agent, scoped to their business unit (super_admins,
 // who have no unit, see everything). Read tools run automatically; WRITE_TOOLS mutate data
 // and are gated behind an explicit confirmation in the API route.
+import { dateProblem, dayLabel } from '@/lib/copilot-dates';
 import { ATT_BUCKET, findAttachmentById } from '@/lib/copilot-attachments';
 import { escapeLike } from '@/lib/like-escape';
 import { stripActiveContent } from '@/lib/strip-active-content';
@@ -541,7 +542,7 @@ export const TOOLS: Anthropic.Tool[] = [
   { name: 'get_deal', description: "Get a deal's full details by id: stage, side we represent, the primary contact and every tagged contact (with type, email, phone and a role_hint for documents), the linked property record, and the documents already on the deal. Use it to cross-reference who is on the deal before preparing a document.",
     input_schema: { type: 'object', properties: { deal_id: { type: 'string' } }, required: ['deal_id'] } },
   { name: 'create_task', description: 'Create a task/reminder. WRITE — confirm the details with the agent first.',
-    input_schema: { type: 'object', properties: { title: { type: 'string' }, due_date: { type: 'string', description: 'YYYY-MM-DD' }, notes: { type: 'string' }, contact_id: { type: 'string' }, deal_id: { type: 'string' }, priority: { type: 'string', enum: ['low', 'medium', 'high'] } }, required: ['title'] } },
+    input_schema: { type: 'object', properties: { title: { type: 'string' }, due_date: { type: 'string', description: 'YYYY-MM-DD — copy it from the calendar table in your instructions' }, weekday: { type: 'string', description: 'The day of the week the agent SAID, if they named one; checked against due_date.' }, notes: { type: 'string' }, contact_id: { type: 'string' }, deal_id: { type: 'string' }, priority: { type: 'string', enum: ['low', 'medium', 'high'] } }, required: ['title'] } },
   { name: 'complete_task', description: 'Mark a task complete by id. WRITE.',
     input_schema: { type: 'object', properties: { task_id: { type: 'string' } }, required: ['task_id'] } },
   { name: 'add_note', description: "Append a timestamped note to a contact's record. WRITE — confirm wording with the agent first.",
@@ -682,7 +683,7 @@ export const TOOLS: Anthropic.Tool[] = [
       email_only: { type: 'boolean', description: 'Set true ONLY when the agent explicitly asked for a plain email about a meeting instead of a calendar invite. Meeting invites go through schedule_event.' },
       attachments: { type: 'array', description: 'Optional files to attach (about 3 MB total). Each item has exactly ONE of: submission_id (a saved CRM document or Letter of Intent — its PDF is attached), deal_file_id (a file on a deal\'s Docs tab), attachment_id (a file the agent attached to this chat).', items: { type: 'object', properties: { submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' } } } } }, required: ['contact_id', 'subject', 'body'] } },
   { name: 'schedule_event', description: "Add an event to the agent's Google Calendar on a given date. WRITE. ALWAYS pass `time` when the agent gave a time of day (an event with no time is all-day, and a time left in the notes does not move it). Times are Central. Optionally tie it to a contact.",
-    input_schema: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD' }, time: { type: 'string', description: 'Start time of day, Central — e.g. 13:30 or 1:30 PM. Omit only for an all-day event.' }, duration_minutes: { type: 'number', description: 'Length in minutes (default 60)' }, location: { type: 'string' }, attendees: { type: 'array', items: { type: 'string' }, description: 'Guest email addresses. With a time, Google emails each a real calendar invite. Look them up with search_contacts — never guess an address.' }, confirmed_unlisted_emails: { type: 'boolean', description: 'Set true ONLY after the agent has confirmed, in chat, an attendee address that is not on any CRM contact or teammate.' }, notes: { type: 'string' }, contact_id: { type: 'string' } }, required: ['title', 'date'] } },
+    input_schema: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD — copy it from the calendar table in your instructions, never count days yourself' }, weekday: { type: 'string', description: 'The day of the week the agent SAID (e.g. "Wednesday"), if they named one. The system checks it against `date` and refuses a mismatch. Omit if they gave only a date.' }, time: { type: 'string', description: 'Start time of day, Central — e.g. 13:30 or 1:30 PM. Omit only for an all-day event.' }, duration_minutes: { type: 'number', description: 'Length in minutes (default 60)' }, location: { type: 'string' }, attendees: { type: 'array', items: { type: 'string' }, description: 'Guest email addresses. With a time, Google emails each a real calendar invite. Look them up with search_contacts — never guess an address.' }, confirmed_unlisted_emails: { type: 'boolean', description: 'Set true ONLY after the agent has confirmed, in chat, an attendee address that is not on any CRM contact or teammate.' }, notes: { type: 'string' }, contact_id: { type: 'string' } }, required: ['title', 'date'] } },
 
   // ── Records & documents (Layer 4) ─────────────────────────────────────────
   { name: 'record_call', description: `The ONE action for "I just talked to someone": logs the call and, on the same confirmation card, can add the person as a new contact, set a follow-up task and save what they are looking for. Use it whenever the agent reports a call, voicemail or conversation, or hands you a lead's details with call notes — never separate create_contact / add_note / create_task / save_tenant_needs calls for that. Search first: pass contact_id for someone already in the CRM, otherwise new_contact. Include follow_up unless the agent says none is needed (their date, else the next business day). Include search whenever the notes say what they want (size, area, property type, budget); convert acres to square feet. Leave email_new_matches off unless the agent asked for it, and offer it in one line. WRITE — confirm with the agent first.`,
@@ -1959,7 +1960,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         }
         const r = await crmFetch(ctx, '/api/calendar/create', 'POST', { title: input.title, due_date: input.date, notes: input.notes, client_name: clientName, userId: ctx.userId, ...(input.time ? { start_time: String(input.time) } : {}), ...(input.duration_minutes ? { duration_minutes: input.duration_minutes } : {}), ...(input.location ? { location: String(input.location) } : {}), ...(Array.isArray(input.attendees) && input.attendees.length ? { attendees: input.attendees } : {}) });
         if (!r.ok) return j({ error: r.data?.error || 'Could not create the event — the agent may need to connect Google Calendar in Settings.' });
-        await logCopilot(db, ctx, `Scheduled “${input.title}” on ${input.date}${input.time ? ` at ${input.time}` : ''}${(r.data?.invited ?? []).length ? `, invited ${r.data.invited.join(', ')}` : ''}`, input.contact_id);
+        await logCopilot(db, ctx, `Scheduled “${input.title}” on ${dayLabel(input.date)}${input.time ? ` at ${input.time}` : ''}${(r.data?.invited ?? []).length ? `, invited ${r.data.invited.join(', ')}` : ''}`, input.contact_id);
         return j({ ok: true, scheduled: true, event: r.data });
       }
 
@@ -2305,7 +2306,13 @@ export async function precheckWrite(name: string, input: Record<string, any>, ct
       return j({ error: 'This email reads like a meeting invite (a meeting/tour/lunch with a date or time). Meeting invites are Google Calendar invites, not emails: call schedule_event with the date, start time, location and the guests as attendees. Only if the agent explicitly asked for a plain email instead, call send_email again with email_only: true.' });
     }
   }
+  if (name === 'create_task' && input.due_date) {
+    const dp = dateProblem(input.due_date, input.weekday, { allowPast: true });
+    if (dp) return j({ error: dp });
+  }
   if (name === 'schedule_event') {
+    const dp = dateProblem(input.date, input.weekday);
+    if (dp) return j({ error: dp });
     const guests = (Array.isArray(input.attendees) ? input.attendees : []).map((a: unknown) => String(a ?? '').trim().toLowerCase()).filter(Boolean);
     if (guests.length && !input.time) return j({ error: 'An invite needs a start time — ask the agent what time, then call schedule_event again. Without a time it is an all-day reminder that invites nobody.' });
     const bad = guests.filter((g: string) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(g));
@@ -2541,7 +2548,7 @@ function valueList(obj: Record<string, unknown>, skip: string[]): string {
 
 export function describeWrite(name: string, input: Record<string, any>): string {
   switch (name) {
-    case 'create_task': return `Create task “${input.title}”${input.due_date ? ` due ${input.due_date}` : ''}`;
+    case 'create_task': return `Create task “${input.title}”${input.due_date ? ` due ${dayLabel(input.due_date)}` : ''}`;
     case 'complete_task': return `Mark task complete`;
     case 'add_note': return `Add a note to the contact: “${input.note}”`;
     case 'update_deal_stage': return `Move the deal to “${input.stage}”`;
@@ -2573,7 +2580,7 @@ export function describeWrite(name: string, input: Record<string, any>): string 
     case 'email_tenant_matches': return input.audience === 'tenant' ? '📧 Email the matching listings to the tenant from your Gmail — this emails a real person' : '📧 Email the matching listings to your own inbox';
     case 'schedule_event': {
       const guests: string[] = Array.isArray(input.attendees) ? input.attendees : [];
-      return `📅 Add “${input.title}” to your calendar on ${input.date}${input.time ? ` at ${input.time}` : ' (all day)'}${input.time && guests.length ? ` and send a calendar invite to ${guests.join(', ')}` : ' — no one is invited'}`;
+      return `📅 Add “${input.title}” to your calendar on ${dayLabel(input.date)}${input.time ? ` at ${input.time}` : ' (all day)'}${input.time && guests.length ? ` and send a calendar invite to ${guests.join(', ')}` : ' — no one is invited'}`;
     }
     case 'record_call': {
       const nc = input.new_contact;
