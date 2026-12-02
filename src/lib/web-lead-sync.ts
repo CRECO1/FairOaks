@@ -4,6 +4,7 @@
 // Nothing here runs unless the sender sets that flag; Zapier / Crexi / other senders are unaffected.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { chicagoToday } from '@/lib/chicago-time';
+import { heldLeadOwner } from '@/lib/lead-hold';
 
 export const WEB_SYNC_TYPES = ['Buyer', 'Seller', 'Tenant', 'Landlord/Investor', 'Agent', 'Broker', 'Other'];
 const DEAL_TYPES = ['Buyer Purchase', 'Seller Listing', 'Tenant Lease', 'Landlord Listing'];
@@ -59,7 +60,8 @@ export async function syncProspectExtras(supabase: SupabaseClient, a: {
       const { data: recent } = await supabase.from('crm_deals').select('id').eq('stage', 'Prospect').gte('created_at', since).or(filters.join(',')).limit(1);
       if (recent?.length) return;
     }
-    let agentId = a.agentId;
+    // A held lead's deal belongs to the broker holding it, not to the owner crecotx.com named.
+    let agentId = (await heldLeadOwner(supabase, clientId)) ?? a.agentId;
     if (!agentId) {
       const { data: adm } = await supabase.from('crm_profiles').select('id').in('role', ['admin', 'super_admin']).limit(1).maybeSingle();
       agentId = adm?.id ?? null;

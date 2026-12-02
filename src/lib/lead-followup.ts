@@ -21,6 +21,7 @@
  *    to someone filling in a form.
  */
 import { sendPushToProfiles, crmLink } from '@/lib/push';
+import { heldLeadOwner } from '@/lib/lead-hold';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 /**
@@ -93,8 +94,11 @@ export async function createLeadFollowUpTask(db: SupabaseClient<any, any, any>, 
       .maybeSingle();
     if (existing?.id) return;
 
-    const { data: owner } = input.ownerId
-      ? await db.from('crm_profiles').select('id').eq('id', input.ownerId).maybeSingle()
+    // A held lead is the broker's alone: its call-back and phone alert go to him, never to the owner the caller
+    // picked before the hold trigger ran (crecotx.com names Brian for listings that aren't Zack's).
+    const ownerId = (await heldLeadOwner(db, input.clientId)) ?? input.ownerId;
+    const { data: owner } = ownerId
+      ? await db.from('crm_profiles').select('id').eq('id', ownerId).maybeSingle()
       : await db.from('crm_profiles').select('id').eq('role', 'super_admin').limit(1).maybeSingle();
     if (!owner?.id) {
       console.error('[lead-followup] no owner to assign to — no task created');

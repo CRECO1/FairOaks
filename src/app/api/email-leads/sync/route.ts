@@ -7,6 +7,7 @@ import { decryptToken, encryptToken } from '@/lib/token-crypto';
 import { resolveActionPlanFrom } from '@/lib/action-plan-from';
 import { newTrackingId, withOpenPixel, unsubscribeUrlFor } from '@/lib/email-tracking';
 import { emailLeadOwner, type OwnerProfile } from '@/lib/email-lead-owner';
+import { heldLeadOwner } from '@/lib/lead-hold';
 import { extractEmailText } from '@/lib/gmail-body';
 import { formatLeadEmail } from '@/lib/lead-email-text';
 import { tagLeadNotes } from '@/lib/lead-listing-tag';
@@ -679,11 +680,13 @@ async function importDirectInquiries(
       const clientId = newClient?.id as string | undefined;
       if (insertErr || !clientId) { console.error('[email-leads] direct inquiry: contact insert failed', { messageId, subject, error: insertErr }); continue; }
 
+      // A held lead's deal is the broker's alone — the inbox it landed in is not copied until he hands it out.
+      const directHeldBy = await heldLeadOwner(supabase, clientId);
       const { data: deal } = await supabase.from('crm_deals').insert([{
         client_id: clientId, client: fullName, client_email: addr, client_phone: phone,
         type: 'Tenant Lease', property: propertyName, listing_id: listing.id, value: 0,
         notes: [`Message: ${message}`, 'Source: Direct email'].join('\n'),
-        agent_id: agentId, assigned_agent_ids: [agentId, ...backupIds],
+        agent_id: directHeldBy ?? agentId, assigned_agent_ids: directHeldBy ? [directHeldBy] : [agentId, ...backupIds],
         stage: 'Prospect', last_touch: chicagoToday(), business_unit: 'commercial',
       }]).select('id').single();
       const dealId = deal?.id as string | undefined;
@@ -900,6 +903,8 @@ export async function POST(req: import('next/server').NextRequest) {
 
           let leadDealId: string | null = (existingDeal?.id as string | undefined) ?? null;
           if (!existingDeal) {
+            // A held lead's deal is the broker's alone — the inbox it landed in is not copied until he hands it out.
+            const heldBy = await heldLeadOwner(supabase, clientId);
             const { data: madeDeal } = await supabase.from('crm_deals').insert([{
               client_id:           clientId,
               client:              clientName,
@@ -912,8 +917,8 @@ export async function POST(req: import('next/server').NextRequest) {
                 parsed.message  ? `Message: ${parsed.message}` : '',
                 `Source: ${source.source}`,
               ].filter(Boolean).join('\n'),
-              agent_id:            agentId,
-              assigned_agent_ids:  [agentId, ...backupIds],
+              agent_id:            heldBy ?? agentId,
+              assigned_agent_ids:  heldBy ? [heldBy] : [agentId, ...backupIds],
               stage:               'Prospect',
               last_touch:          chicagoToday(),
               business_unit,
