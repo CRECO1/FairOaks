@@ -31,7 +31,7 @@ export const maxDuration = 60;
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-const CRM_URL = process.env.NEXT_PUBLIC_CRM_URL ?? 'https://crm.vultstack.com';
+const CRM_URL = 'https://www.fairoaksrealtygroup.com/crm/commercial';   // these leads are commercial only
 
 /** Leads that landed before this shipped are never nudged about. */
 const SLA_START = '2026-10-05T00:00:00Z';

@@ -7,7 +7,7 @@ import { chicagoToday } from '@/lib/chicago-time';
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY!;
 const RESEND_KEY = process.env.RESEND_API_KEY!;
-const CRM_URL = process.env.NEXT_PUBLIC_CRM_URL ?? 'https://crm.vultstack.com';
+const CRM_ORIGIN = 'https://www.fairoaksrealtygroup.com';
 
 function adminClient() { return createClient(SUPABASE_URL, SERVICE_KEY); }
 
@@ -181,6 +181,10 @@ export async function GET(req: NextRequest) {
       const callbackRows = overdueCallbacks.slice(0, CALLBACK_CAP).map(renderCallback).join('')
         + (overdueCallbacks.length > CALLBACK_CAP ? `<tr><td colspan="2" style="padding:9px 12px;font-size:12px;color:#6b7280;">+ ${overdueCallbacks.length - CALLBACK_CAP} more waiting — open the Calling Log</td></tr>` : '');
 
+      // Open the side the items are on: residential only when everything listed is residential.
+      const unit = [...agent.tasks, ...overdueCallbacks].every((x: any) => x.business_unit === 'residential') ? 'residential' : 'commercial';
+      const crmUrl = `${CRM_ORIGIN}/crm/${unit}`;
+
       const html = `
 <!DOCTYPE html>
 <html>
@@ -227,11 +231,11 @@ export async function GET(req: NextRequest) {
       </table>` : ''}
 
       <div style="text-align:center;margin-top:24px;">
-        ${agent.tasks.length ? `<a href="${CRM_URL}#tasks"
+        ${agent.tasks.length ? `<a href="${crmUrl}#tasks"
            style="background:#c9922c;color:#111;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;display:inline-block;margin:0 4px 8px;">
           Open Task Board →
         </a>` : ''}
-        ${overdueCallbacks.length ? `<a href="${CRM_URL}#calls"
+        ${overdueCallbacks.length ? `<a href="${crmUrl}#calls"
            style="background:#111;color:#fff;padding:12px 28px;border-radius:8px;text-decoration:none;font-weight:700;font-size:15px;display:inline-block;margin:0 4px 8px;">
           Open Calling Log →
         </a>` : ''}
@@ -240,7 +244,7 @@ export async function GET(req: NextRequest) {
 
     <!-- Footer -->
     <div style="padding:16px 28px;background:#f9fafb;border-top:1px solid #e5e7eb;text-align:center;">
-      <p style="margin:0;font-size:12px;color:#9ca3af;">VultStack CRM · This digest runs automatically every weekday morning</p>
+      <p style="margin:0;font-size:12px;color:#9ca3af;">${unit === 'residential' ? 'Fair Oaks Realty Group' : 'CRECO'} CRM · This digest runs automatically every weekday morning</p>
     </div>
   </div>
 </body>
