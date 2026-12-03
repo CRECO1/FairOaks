@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isAdminRole, type CrmContext } from '@/lib/crm-auth';
+import { isAdminRole, type CrmContext, lockedClientIds } from '@/lib/crm-auth';
 import { listingAccessible } from '@/lib/listing-files-access';
 import { suggestListingTag, suggestAllListingTags, listingTagToken, listingTagLabel, type TagListing } from '@/lib/listing-tags';
 import { INQUIRY, ASKISH, looksLikeOutreach, looksLikeTenant, isPlainLogLine, verdictFor } from '@/lib/tag-review-hints';
@@ -38,7 +38,8 @@ export async function computeTagReview(db: Db, ctx: CrmContext) {
   const lc = new Map(listings.map(l => [l.id, l]));
   const out: { source: Source; row_id: string; contact_id: string | null; contact: string; listing_id: string; listing: string; before: string; after: string; at: string | null; outreach: boolean; safe: boolean; verdict: string; hint: string; text: string }[] = [];
 
-  const hold = (c: { lead_hold: boolean | null }) => !!c.lead_hold && ctx.role !== 'super_admin';
+  const locked = await lockedClientIds(ctx);
+  const hold = (c: { id?: unknown; lead_hold: boolean | null }) => locked.has(c.id as string) || (!!c.lead_hold && ctx.role !== 'super_admin');
   const [clients, acts, calls] = await Promise.all([
     allClients(db, ctx.businessUnit),
     db.from('crm_client_activities').select('id, client_id, note, created_at, tagged_listing_ids').not('note', 'is', null).order('created_at', { ascending: false }).limit(1000),

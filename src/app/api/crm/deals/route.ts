@@ -1,6 +1,6 @@
 import { notifyTeammates } from '@/lib/teammate-notify';
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound, isAdminRole, heldClientIds } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, isAdminRole, heldClientIds, ownDealsOnly } from '@/lib/crm-auth';
 import { assertCanAccessListing } from '@/lib/listing-files-access';
 import { adminClient } from '@/lib/supabase-admin';
 import { guardRead, capLimit } from '@/lib/crm-read-guard';
@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
   // Restricted deals: owner, assigned agents and super_admin only.
   if (ctx.role !== 'super_admin') q = q.or(`is_restricted.eq.false,agent_id.eq.${ctx.userId},assigned_agent_ids.cs.{${ctx.userId}}`);
   // An ordinary agent sees only deals they own or were added to — the same rule the database applies to crm_deals itself.
-  if (!isAdminRole(ctx.role)) q = q.or(`agent_id.eq.${ctx.userId},assigned_agent_ids.cs.{${ctx.userId}}`);
+  if (!isAdminRole(ctx.role) || (ctx.role !== 'super_admin' && await ownDealsOnly(ctx.userId))) q = q.or(`agent_id.eq.${ctx.userId},assigned_agent_ids.cs.{${ctx.userId}}`);
   if (listingId) {
     if (!(await assertCanAccessListing(listingId, ctx))) return notFound('Listing not found');
     q = q.eq('listing_id', listingId);

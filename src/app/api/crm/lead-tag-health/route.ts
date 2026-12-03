@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized, isAdminRole, isSuperAdminRole } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, isAdminRole, isSuperAdminRole, markLocked } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 
 export const dynamic = 'force-dynamic';
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     .eq('business_unit', ctx.businessUnit ?? 'commercial').gte('created_at', since).not('lead_source', 'is', null).neq('lead_source', '')
     .overlaps('tags', ['auto-imported', 'direct-inquiry', 'New Lead', 'Website Lead']).order('created_at', { ascending: false }).limit(300);
   if (error) return NextResponse.json({ error: 'Internal error' }, { status: 500 });
-  const rows = (data ?? []).filter(c => !(c.lead_hold && ctx.role !== 'super_admin'));
+  const rows = (await markLocked(ctx, data)).filter(c => !(c.lead_hold && ctx.role !== 'super_admin'));
   const untagged = rows.filter(c => !((c.tagged_listing_ids as string[] | null) ?? []).length);
   // Phone bot + voicemail calls this week: how many got a property tag from their summary.
   const unit = ctx.businessUnit ?? 'commercial';

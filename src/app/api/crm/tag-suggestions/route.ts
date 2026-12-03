@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized, isAdminRole, type CrmContext } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, isAdminRole, type CrmContext, markLocked, lockedClientIds } from '@/lib/crm-auth';
 import { suggestListingTag, parseListingTagIds, listingTagToken, type TagListing } from '@/lib/listing-tags';
 import { computeTagReview, listingsFor, type Source } from '@/lib/tag-review';
 import { listingTagIdsForText } from '@/lib/listing-tags-server';
@@ -40,7 +40,7 @@ async function applyOne(db: Db, ctx: CrmContext, listings: (TagListing & Record<
   if (source === 'callsummary') {
     const { data: crow } = await db.from('crm_call_log').select('id, business_unit, contact_id, summary, tagged_listing_ids').eq('id', rowId).maybeSingle();
     if (!crow || crow.business_unit !== ctx.businessUnit) return fail('not found');
-    if (crow.contact_id) { const { data: c } = await db.from('crm_clients').select('lead_hold').eq('id', crow.contact_id as string).maybeSingle(); if (c?.lead_hold && ctx.role !== 'super_admin') return fail('not found'); }
+    if (crow.contact_id) { const { data: c } = await db.from('crm_clients').select('lead_hold').eq('id', crow.contact_id as string).maybeSingle(); if ((c?.lead_hold && ctx.role !== 'super_admin') || (await lockedClientIds(ctx)).has(crow.contact_id as string)) return fail('not found'); }
     const lst = listings.filter(l => l.id === listingId)[0];
     if (!lst) return fail('not found');
     const ids = parseListingTagIds(`#${listingTagToken(lst)}`, listings);
@@ -59,6 +59,9 @@ async function applyOne(db: Db, ctx: CrmContext, listings: (TagListing & Record<
     const { data: c } = await db.from('crm_clients').select('business_unit, lead_hold').eq('id', r.client_id as string).maybeSingle();
     if (!c || c.business_unit !== ctx.businessUnit || (c.lead_hold && ctx.role !== 'super_admin')) return fail('not found');
   } else if (r.business_unit !== ctx.businessUnit || (source === 'contact' && r.lead_hold && ctx.role !== 'super_admin')) return fail('not found');
+
+  const about = (source === 'contact' ? rowId : source === 'activity' ? r.client_id : r.contact_id) as string | null;
+  if (about && (await lockedClientIds(ctx)).has(about)) return fail('not found');
 
   const text = String(r[col] ?? '');
   const sg = suggestListingTag(text, listings.filter(l => l.id === listingId));
@@ -96,7 +99,7 @@ export async function POST(req: NextRequest) {
     const ids = items.filter(i => i.source === 'contact').map(i => i.row_id);
     const { data: rows } = ids.length ? await db.from('crm_clients').select('id, business_unit, lead_hold, targeted_listing_ids').in('id', ids) : { data: [] };
     const added: { row_id: string; listing_id: string }[] = [];
-    for (const r of rows ?? []) {
+    for (const r of await markLocked(ctx, rows)) {
       if (r.business_unit !== ctx.businessUnit || (r.lead_hold && ctx.role !== 'super_admin')) continue;
       const cur = (r.targeted_listing_ids as string[] | null) ?? [];
       if (cur.includes(listingId)) continue;

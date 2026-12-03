@@ -27,7 +27,9 @@ function withoutHeld(build: (dc: DriveContext) => Promise<FeedData>) {
   return async (dc: DriveContext): Promise<FeedData> => {
     const { data, error } = await dc.admin.from('crm_clients').select('id').eq('lead_hold', true).limit(1000);
     if (error) throw new Error('Could not check which leads are on hold.');
-    const heldIds = (data ?? []).map(r => r.id as string);
+    const { data: priv, error: privErr } = await dc.admin.from('crm_deals').select('client_id').eq('is_restricted', true).not('client_id', 'is', null).limit(1000);
+    if (privErr) throw new Error('Could not check which contacts are private.');
+    const heldIds = [...new Set([...(data ?? []).map(r => r.id as string), ...(priv ?? []).map(r => r.client_id as string)])];
     const held = new Set(heldIds);
     const feed = await build(dc);
     return { ...feed, heldIds, rows: feed.rows.filter(r => !r.key.split('|').some(p => held.has(p))) };

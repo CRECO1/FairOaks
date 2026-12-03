@@ -79,7 +79,7 @@ async function clientLiveGroup(clientId: string): Promise<CrmAttachGroup[]> {
 /** May this caller open the contact's card? (workspace rule, and a held lead only for its owner and the super admin) */
 async function canOpenClient(ctx: CrmContext, clientId: string): Promise<boolean> {
   if (!(await assertOwnsResource('crm_clients', clientId, ctx))) return false;
-  if (ctx.role === 'super_admin') return true;
+  if (ctx.role === 'super_admin') return true;   // locked contacts are already refused by assertOwnsResource above
   const { data: c } = await adminClient().from('crm_clients').select('lead_hold, agent_id').eq('id', clientId).maybeSingle();
   return !(c?.lead_hold && c.agent_id !== ctx.userId);
 }

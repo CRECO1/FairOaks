@@ -2,6 +2,7 @@
 // runs server-side as the signed-in agent, scoped to their business unit (super_admins,
 // who have no unit, see everything). Read tools run automatically; WRITE_TOOLS mutate data
 // and are gated behind an explicit confirmation in the API route.
+import { lockedClientIds, markLocked, ownDealsOnly } from '@/lib/crm-auth';
 import { dateProblem, dayLabel } from '@/lib/copilot-dates';
 import { ATT_BUCKET, findAttachmentById } from '@/lib/copilot-attachments';
 import { escapeLike } from '@/lib/like-escape';
@@ -97,7 +98,7 @@ async function loadDealContacts(db: SupabaseClient, ctx: AgentCtx, ids: string[]
   const want = [...new Set(ids.filter(Boolean))];
   if (!want.length) return [];
   const { data } = await db.from('crm_clients').select('id, first_name, last_name, business_name, email, phone, cell_phone, type, business_unit, agent_id, assigned_agent_ids, lead_hold').in('id', want);
-  const rows = (data ?? []).filter(r => !(r as { lead_hold?: boolean }).lead_hold || ctx.role === 'super_admin');
+  const rows = (await markLocked(ctx, data)).filter(r => !(r as { lead_hold?: boolean }).lead_hold || ctx.role === 'super_admin');
   for (const id of want) {
     const c = rows.find(r => r.id === id);
     if (!c) return JSON.stringify({ error: `Contact ${id} not found` });
@@ -200,10 +201,11 @@ async function resolveAudience(db: SupabaseClient, ctx: AgentCtx, a: { types?: u
   const tags = (Array.isArray(a.tags) ? a.tags : []).map(String).map(t => t.trim()).filter(Boolean).slice(0, 10);
   const given = (Array.isArray(a.contact_ids) ? a.contact_ids : []).map(String).filter(x => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 1000);
   const rows: { id: string; first_name: string | null; last_name: string | null; business_name: string | null; email: string | null; unsubscribed_at: string | null }[] = [];
+  const locked = await lockedClientIds(ctx);
   const pull = async (build: (q: any) => any) => {
     for (let from = 0; from < 5000; from += 1000) {
       let q = db.from('crm_clients').select('id, first_name, last_name, business_name, email, unsubscribed_at');
-      q = hideHeld(scoped(q, ctx), ctx);
+      q = hideHeld(scoped(q, ctx), ctx, locked);
       if (ctx.role === 'agent') q = q.or(`agent_id.eq.${ctx.userId},assigned_agent_ids.cs.{${ctx.userId}}`);
       const { data } = await build(q).range(from, from + 999);
       rows.push(...((data ?? []) as typeof rows));
@@ -258,6 +260,7 @@ async function loadDealForWrite(db: SupabaseClient, ctx: AgentCtx, dealId: strin
   if (ctx.businessUnit && d.business_unit !== ctx.businessUnit) return JSON.stringify({ error: 'That deal is in a different workspace' });
   if (d.client_id && (await heldClientIds(db, ctx)).includes(d.client_id as string)) return JSON.stringify({ error: 'Deal not found' });
   if (d.is_restricted && ctx.role !== 'super_admin' && d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return JSON.stringify({ error: 'Deal not found' });
+  if ((await hiddenDeals(db, ctx)).includes(d.id as string)) return JSON.stringify({ error: 'Deal not found' });
   if (ctx.role === 'agent' && d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return JSON.stringify({ error: "That deal isn't assigned to you" });
   return d;
 }
@@ -311,11 +314,15 @@ async function fileBytesOnto(db: SupabaseClient, ctx: AgentCtx, buf: Buffer, fil
 // must confirm the target row lives in the agent's workspace. Returns an error string to
 // return to the model, or null when the row is in-workspace (or the agent is unit-less).
 /** New leads are on HOLD (supabase/lead-hold.sql): only the broker (super_admin) may see them until he assigns or releases them. */
-const hideHeld = <Q extends { eq: (c: string, v: boolean) => Q }>(q: Q, ctx: { role?: string | null }): Q => ctx.role === 'super_admin' ? q : q.eq('lead_hold', false);
-async function heldClientIds(db: SupabaseClient, ctx: { role?: string | null }): Promise<string[]> {
+const hideHeld = <Q extends { eq: (c: string, v: boolean) => Q; not: (c: string, o: string, v: string) => Q }>(q: Q, ctx: { role?: string | null }, locked: Set<string>): Q => {
+  if (ctx.role === 'super_admin') return q;
+  const held = q.eq('lead_hold', false);
+  return locked.size ? held.not('id', 'in', `(${[...locked].join(',')})`) : held;
+};
+async function heldClientIds(db: SupabaseClient, ctx: { userId: string; role?: string | null }): Promise<string[]> {
   if (ctx.role === 'super_admin') return [];
-  const { data } = await db.from('crm_clients').select('id').eq('lead_hold', true).limit(500);
-  return (data ?? []).map(r => r.id as string);
+  const { data } = await db.from('crm_clients').select('id').eq('lead_hold', true).limit(1000);
+  return [...(data ?? []).map(r => r.id as string), ...await lockedClientIds({ userId: ctx.userId, role: ctx.role ?? null })];
 }
 
 async function outOfWorkspace(db: SupabaseClient, ctx: AgentCtx, table: string, id: string, label: string): Promise<string | null> {
@@ -327,7 +334,7 @@ async function outOfWorkspace(db: SupabaseClient, ctx: AgentCtx, table: string, 
   if (ctx.businessUnit && data.business_unit !== ctx.businessUnit) return JSON.stringify({ error: `${label} is in a different workspace` });
   const onIt = (r: { agent_id?: string | null; assigned_agent_ids?: string[] | null }) => r.agent_id === ctx.userId || (r.assigned_agent_ids ?? []).includes(ctx.userId);
   if (table === 'crm_clients') {
-    if (data.lead_hold && ctx.role !== 'super_admin') return nf();
+    if ((data.lead_hold && ctx.role !== 'super_admin') || (await lockedClientIds(ctx)).has(id)) return nf();
     if (ctx.role === 'agent' && !onIt(data)) return JSON.stringify({ error: `That ${label.toLowerCase()} isn't assigned to you` });
   }
   if (table === 'crm_deals') {
@@ -345,7 +352,7 @@ async function outOfWorkspace(db: SupabaseClient, ctx: AgentCtx, table: string, 
     }
     if (sub.client_id && ctx.role !== 'super_admin') {
       const { data: cl } = await db.from('crm_clients').select('lead_hold').eq('id', sub.client_id).maybeSingle();
-      if (cl?.lead_hold) return nf();
+      if (cl?.lead_hold || (await lockedClientIds(ctx)).has(sub.client_id)) return nf();
     }
   }
   if (table === 'crm_tasks') {
@@ -384,7 +391,8 @@ function trigramSim(a: string, b: string): number {
 /** Private deals this user may not see (is_restricted and not owner/assigned; super_admin sees all). */
 async function hiddenDeals(db: SupabaseClient, ctx: { userId: string; role?: string | null }): Promise<string[]> {
   if (ctx.role === 'super_admin') return [];
-  const { data } = await db.from('crm_deals').select('id, agent_id, assigned_agent_ids').eq('is_restricted', true);
+  const dq = db.from('crm_deals').select('id, agent_id, assigned_agent_ids');
+  const { data } = await ((await ownDealsOnly(ctx.userId)) ? dq : dq.eq('is_restricted', true)).limit(5000);
   const hidden = (data ?? []).filter(d => d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)).map(d => d.id as string);
   // …and every deal on a contact still on new-lead hold, whoever is named on it.
   const held = await heldClientIds(db, ctx);
@@ -1071,7 +1079,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         // split across first_name/last_name — e.g. %Chris Maxwell% matches neither column, so
         // the contact looks missing even though searching just "Maxwell" would find it.
         const tokens = String(input.query ?? '').trim().split(/\s+/).filter(Boolean).slice(0, 6);
-        let q = hideHeld(db.from('crm_clients').select('id, first_name, last_name, business_name, email, type').limit(10), ctx);
+        let q = hideHeld(db.from('crm_clients').select('id, first_name, last_name, business_name, email, type').limit(10), ctx, await lockedClientIds(ctx));
         for (const tok of (tokens.length ? tokens : [''])) {
           const t = safeTerm(tok);
           q = q.or(`first_name.ilike.${t},last_name.ilike.${t},business_name.ilike.${t},email.ilike.${t}`);
@@ -1090,7 +1098,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         if (rows.length === 0 && raw.length >= 3) {
           const cand: Array<Record<string, any>> = [];
           for (let page = 0; page < 4; page++) { // PostgREST caps a page at 1000 rows
-            let cq = hideHeld(db.from('crm_clients').select('id, first_name, last_name, business_name, email, type').order('created_at', { ascending: false }).range(page * 1000, page * 1000 + 999), ctx);
+            let cq = hideHeld(db.from('crm_clients').select('id, first_name, last_name, business_name, email, type').order('created_at', { ascending: false }).range(page * 1000, page * 1000 + 999), ctx, await lockedClientIds(ctx));
             cq = scoped(cq, ctx);
             if (ctx.role === 'agent') cq = cq.or(`agent_id.eq.${ctx.userId},assigned_agent_ids.cs.{${ctx.userId}}`);
             const { data: pageData } = await cq;
@@ -1119,7 +1127,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
       }
       case 'get_contact': {
         const { data: c } = await db.from('crm_clients').select('id, first_name, last_name, business_name, email, phone, cell_phone, type, tags, notes, lead_source, business_unit, lease_expiration_date, agent_id, assigned_agent_ids, lead_hold').eq('id', input.contact_id).single();
-        if (!c || (c.lead_hold && ctx.role !== 'super_admin')) return j({ error: 'Contact not found' });
+        if (!c || (c.lead_hold && ctx.role !== 'super_admin') || (await lockedClientIds(ctx)).has(c.id as string)) return j({ error: 'Contact not found' });
         if (ctx.businessUnit && c.business_unit !== ctx.businessUnit) return j({ error: 'Contact is in a different workspace' });
         if (ctx.role === 'agent' && c.agent_id !== ctx.userId && !((c.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return j({ error: "That contact isn't assigned to you" });
         const hid = await hiddenDeals(db, ctx);

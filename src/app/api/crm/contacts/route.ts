@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
-import { getCrmContext, isAdminRole, unauthorized, dbError } from '@/lib/crm-auth';
+import { getCrmContext, isAdminRole, unauthorized, dbError, lockedClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { guardRead, capLimit } from '@/lib/crm-read-guard';
 
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
   if (id) {
     const { data: found, error } = await adminClient().from('crm_clients').select('*').eq('id', id).eq('business_unit', scopedUnit(req, ctx)).maybeSingle();
     if (error) return dbError('api/crm/contacts GET id', error);
-    const data = found && found.lead_hold && ctx.role !== 'super_admin' ? null : found;   // a held lead is the broker's alone
+    const data = found && ((found.lead_hold && ctx.role !== 'super_admin') || (await lockedClientIds(ctx)).has(found.id)) ? null : found;   // a held lead is the broker's alone
     await guard.recordRows(data ? 1 : 0);
     return NextResponse.json({ contacts: data ? [data] : [] });
   }
@@ -50,8 +50,10 @@ export async function GET(req: NextRequest) {
     .order('last_touched_at', { ascending: false, nullsFirst: false })
     .limit(limit);
   if (error) return dbError('api/crm/contacts GET', error);
-  await guard.recordRows((data ?? []).length);
-  return NextResponse.json({ contacts: data ?? [] });
+  const locked = await lockedClientIds(ctx);
+  const contacts = ((data ?? []) as unknown as { id: string }[]).filter(c => !locked.has(c.id));
+  await guard.recordRows(contacts.length);
+  return NextResponse.json({ contacts });
 }
 
 // POST /api/crm/contacts — create a contact in the master list and return it, so a

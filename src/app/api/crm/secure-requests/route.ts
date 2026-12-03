@@ -2,7 +2,7 @@ import { safeObjectName } from '@/lib/safe-object-name';
 import { resolveClientIp } from '@/lib/client-ip';
 import { NextRequest, NextResponse } from 'next/server';
 import { randomBytes } from 'crypto';
-import { getCrmContext, assertOwnsResource, hiddenDealIds, isAdminRole, unauthorized, notFound } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, hiddenDealIds, isAdminRole, unauthorized, notFound, markLocked } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { resolveSignature, withSignature } from '@/lib/agent-signature';
 import {
@@ -128,7 +128,7 @@ export async function GET(req: NextRequest) {
     const dealIdsAll = [...new Set(reqRows.map(r => r.deal_id).filter((x): x is string => !!x))];
     const { data: cs } = clientIds.length ? await db.from('crm_clients').select('id, first_name, last_name, business_name, agent_id, lead_hold, business_unit').in('id', clientIds) : { data: [] };
     const { data: dsAll } = dealIdsAll.length ? await db.from('crm_deals').select('id, agent_id, assigned_agent_ids, crm_listings(address)').in('id', dealIdsAll) : { data: [] };
-    const cBy = new Map((cs ?? []).map(c => [c.id as string, c]));
+    const cBy = new Map((await markLocked(ctx, cs)).map(c => [c.id as string, c]));
     const dBy = new Map((dsAll ?? []).map(d => [d.id as string, d]));
     const hiddenDeals = new Set(await hiddenDealIds(ctx));
     const seen = reqRows.filter(r => indexVisible(ctx, unit, r, (r.client_id ? cBy.get(r.client_id) : null) as { agent_id?: string | null; lead_hold?: boolean | null; business_unit?: string | null } | null | undefined,

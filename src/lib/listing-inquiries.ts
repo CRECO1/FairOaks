@@ -1,4 +1,4 @@
-import { isAdminRole, hiddenDealIds, heldClientIds, type CrmContext } from '@/lib/crm-auth';
+import { isAdminRole, hiddenDealIds, heldClientIds, type CrmContext, markLocked, lockedClientIds } from '@/lib/crm-auth';
 import { dropWalledTasks, ownTasksFilter } from '@/lib/task-walls';
 import { listingAccessible, rentRollAccessible } from '@/lib/listing-files-access';
 import { canAccessLinked } from '@/lib/crm-linked-access';
@@ -50,7 +50,9 @@ export async function buildInquiries(ctx: CrmContext, listingId: string): Promis
     for (const c of (data ?? []) as ContactRow[]) contacts.set(c.id, c);
   }
 
+  const locked = await lockedClientIds(ctx);
   const visible = (c: ContactRow) => {
+    if (locked.has(c.id)) return false;
     if (c.lead_hold && ctx.role !== 'super_admin') return false;
     return isAdminRole(ctx.role) || c.business_unit === ctx.businessUnit;
   };
@@ -267,7 +269,7 @@ export async function buildTargeted(ctx: CrmContext, listingId: string): Promise
     rows.push(...(data ?? []));
     if ((data?.length ?? 0) < 1000) break;
   }
-  const vis = rows.filter(c => !(c.lead_hold && ctx.role !== 'super_admin') && (isAdminRole(ctx.role) || c.business_unit === ctx.businessUnit));
+  const vis = (await markLocked(ctx, rows)).filter(c => !(c.lead_hold && ctx.role !== 'super_admin') && (isAdminRole(ctx.role) || c.business_unit === ctx.businessUnit));
   return { total: vis.length, items: vis.slice(0, 25).map(c => ({ contact_id: c.id as string, name: (c.business_name as string) || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || 'Contact', type: (c.type as string | null) ?? null })) };
 }
 
@@ -276,9 +278,9 @@ export async function targetedCounts(ctx: CrmContext): Promise<Record<string, nu
   const db = adminClient();
   const out: Record<string, number> = {};
   for (let from = 0; from < 20000; from += 1000) {
-    const { data, error } = await db.from('crm_clients').select('targeted_listing_ids, business_unit, lead_hold').not('targeted_listing_ids', 'eq', '{}').order('id').range(from, from + 999);
+    const { data, error } = await db.from('crm_clients').select('id, targeted_listing_ids, business_unit, lead_hold').not('targeted_listing_ids', 'eq', '{}').order('id').range(from, from + 999);
     if (error) return out;
-    for (const c of data ?? []) {
+    for (const c of await markLocked(ctx, data)) {
       if ((c.lead_hold && ctx.role !== 'super_admin') || !(isAdminRole(ctx.role) || c.business_unit === ctx.businessUnit)) continue;
       for (const id of ((c.targeted_listing_ids as string[] | null) ?? [])) out[id] = (out[id] ?? 0) + 1;
     }

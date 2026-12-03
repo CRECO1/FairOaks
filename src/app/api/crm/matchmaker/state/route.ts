@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized, dbError } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, dbError, lockedClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { canAct, canSee, isSetupMissing, loadMatchState, loadTenant } from '@/lib/matchmaker/server';
 
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
   if (!UUID.test(clientId)) return NextResponse.json({ error: 'client_id required' }, { status: 400 });
   const db = adminClient();
   const { row } = await loadTenant(db, clientId);
-  if (!row || !canSee(ctx, row)) return NextResponse.json({ error: 'Contact not found' }, { status: 404 });
+  if (!row || !canSee(ctx, row) || (await lockedClientIds(ctx)).has(row.id)) return NextResponse.json({ error: 'Contact not found' }, { status: 404 });
   const { byClient, setupMissing } = await loadMatchState(db, [clientId]);
   if (setupMissing) return NextResponse.json({ dismissed: [], emailed: {}, setup_needed: true });
   const s = byClient.get(clientId)!;

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, lockedClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { userRateLimit } from '@/lib/user-ratelimit';
 import { canAct, canSee, composeMatchEmail, deliverMatchEmail, loadTenant } from '@/lib/matchmaker/server';
@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   const db = adminClient();
   const { row, setupMissing } = await loadTenant(db, clientId);
   if (setupMissing) return NextResponse.json({ setup_needed: true, error: 'Matchmaker needs a one-time database update first. Ask an admin to run it.' }, { status: 503 });
-  if (!row || !canSee(ctx, row)) return NextResponse.json({ error: 'Contact not found' }, { status: 404 });
+  if (!row || !canSee(ctx, row) || (await lockedClientIds(ctx)).has(row.id)) return NextResponse.json({ error: 'Contact not found' }, { status: 404 });
   if (send && audience === 'client' && !canAct(ctx, row)) return NextResponse.json({ error: 'That tenant isn’t assigned to you.' }, { status: 403 });
   if (send && !(await userRateLimit('matchmaker-email', ctx.userId, 40, '1 h')).success) return NextResponse.json({ error: 'Too many Matchmaker emails this hour. Try again later.' }, { status: 429 });
 

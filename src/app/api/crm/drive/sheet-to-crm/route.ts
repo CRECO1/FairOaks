@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, markLocked } from '@/lib/crm-auth';
 import { userRateLimit } from '@/lib/user-ratelimit';
 import { adminClient } from '@/lib/supabase-admin';
 import { tomorrowCentral } from '@/lib/callback-time';
@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
   const byEmail = new Map<string, string>(), byPhone = new Map<string, string>(), heldEmail = new Set<string>(), heldPhone = new Set<string>();
   for (let from = 0; from < 50000; from += 1000) {
     const { data: have } = await db.from('crm_clients').select('id,email,phone,lead_hold').eq('business_unit', unit).order('id').range(from, from + 999);
-    for (const c of have ?? []) {
+    for (const c of await markLocked(ctx, have)) {
       const em = c.email ? String(c.email).trim().toLowerCase() : '', d = digits(String(c.phone ?? ''));
       if (c.lead_hold && ctx.role !== 'super_admin') { if (em) heldEmail.add(em); if (d.length >= 10) heldPhone.add(d); continue; }
       if (em) byEmail.set(em, c.id as string);

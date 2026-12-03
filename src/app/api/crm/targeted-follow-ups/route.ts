@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized, isAdminRole } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, isAdminRole, markLocked } from '@/lib/crm-auth';
 import { listingAccessible } from '@/lib/listing-files-access';
 import { adminClient } from '@/lib/supabase-admin';
 
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     rows.push(...(data ?? []));
     if ((data?.length ?? 0) < 1000) break;
   }
-  const contacts = rows.filter(c => !(c.lead_hold && ctx.role !== 'super_admin'));
+  const contacts = (await markLocked(ctx, rows)).filter(c => !(c.lead_hold && ctx.role !== 'super_admin'));
   if (!contacts.length) return NextResponse.json({ items: [], total: 0 });
 
   const listingIds = [...new Set(contacts.flatMap(c => (c.targeted_listing_ids as string[]) ?? []))];

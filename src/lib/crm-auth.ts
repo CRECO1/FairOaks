@@ -245,10 +245,36 @@ export async function getCrmContext(req?: NextRequest): Promise<CrmContext | nul
  * releases them. The database enforces that for browser queries; server routes use the service key and bypass RLS, so they
  * must apply the same rule. Returns the held contact ids the caller may NOT see (empty for the super_admin).
  */
-export async function heldClientIds(ctx: Pick<CrmContext, 'role'>): Promise<Set<string>> {
+export async function heldClientIds(ctx: Pick<CrmContext, 'role' | 'userId'>): Promise<Set<string>> {
   if (ctx.role === 'super_admin') return new Set();
-  const { data } = await adminClient().from('crm_clients').select('id').eq('lead_hold', true).limit(1000);
-  return new Set((data ?? []).map(r => r.id as string));
+  const [{ data }, locked] = await Promise.all([adminClient().from('crm_clients').select('id').eq('lead_hold', true).limit(1000), lockedClientIds(ctx)]);
+  return new Set([...(data ?? []).map(r => r.id as string), ...locked]);
+}
+
+/**
+ * Contacts on one of the broker's private deals that this person is not on (supabase/contact-lock-2026-12.sql, which the
+ * database applies to browser queries). Fails closed: an unreadable list is an error, not an empty one.
+ */
+export async function lockedClientIds(ctx: Pick<CrmContext, 'role' | 'userId'>): Promise<Set<string>> {
+  if (ctx.role === 'super_admin') return new Set();
+  const { data, error } = await adminClient().rpc('crm_locked_contacts', { p_user: ctx.userId });
+  if (error) throw new Error(`crm_locked_contacts: ${error.message}`);
+  return new Set((data ?? []) as string[]);
+}
+
+/** Marks locked contacts as held on rows just read, so every "held is the broker's alone" check below covers them too. */
+export async function markLocked<R extends readonly unknown[] | null | undefined>(ctx: Pick<CrmContext, 'role' | 'userId'>, rows: R): Promise<NonNullable<R>[number][]> {
+  const list = (rows ?? []) as NonNullable<R>[number][];
+  if (!list.length) return list;
+  const locked = await lockedClientIds(ctx);
+  return list.map(r => (locked.has((r as { id: string }).id) ? { ...(r as object), lead_hold: true } as NonNullable<R>[number] : r));
+}
+
+/** A profile flagged own_deals_only sees only deals it owns or is added to, whatever its role. */
+export async function ownDealsOnly(userId: string): Promise<boolean> {
+  const { data, error } = await adminClient().from('crm_profiles').select('own_deals_only').eq('id', userId).maybeSingle();
+  if (error) throw new Error(`own_deals_only: ${error.message}`);
+  return !!data?.own_deals_only;
 }
 
 /**
@@ -278,6 +304,7 @@ export async function assertOwnsResource(
   if (!row) return null;
   // A contact still on new-lead hold is the broker's alone.
   if (table === 'crm_clients' && row.lead_hold && ctx.role !== 'super_admin') return null;
+  if (table === 'crm_clients' && (await lockedClientIds(ctx)).has(id)) return null;
   // So is a deal on a held contact (mirrors lead_hold_hide on crm_deals), even for someone named on the deal.
   if (table === 'crm_deals' && row.client_id && (await heldClientIds(ctx)).has(row.client_id as string)) return null;
   // Restricted deals: visible only to the owner, assigned agents and super_admin (mirrors crm_deal_visible()).
@@ -285,7 +312,7 @@ export async function assertOwnsResource(
     && row.agent_id !== ctx.userId && !((row.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return null;
   // An ordinary agent sees a deal only if they are on it (owner or added as an agent) — the same rule the database
   // applies to crm_deals itself. Being in the same workspace is not enough to reach a colleague's deal, its files or its forms.
-  if (table === 'crm_deals' && !isAdminRole(ctx.role)
+  if (table === 'crm_deals' && (!isAdminRole(ctx.role) || (ctx.role !== 'super_admin' && await ownDealsOnly(ctx.userId)))
     && row.agent_id !== ctx.userId && !((row.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return null;
   // A teammate's task the owner has walled off from this person (crm_task_walls) is not theirs to read or change — not even for an admin.
   if (table === 'crm_tasks' && taskWalled(row as { agent_id?: string | null; assigned_to?: string | null }, await walledTaskOwners(adminClient(), ctx), ctx.userId)) return null;
@@ -309,7 +336,7 @@ export async function assertOwnsResource(
 export async function hiddenDealIds(ctx: CrmContext): Promise<string[]> {
   if (ctx.role === 'super_admin') return [];
   const q = adminClient().from('crm_deals').select('id, agent_id, assigned_agent_ids');
-  const { data } = await (isAdminRole(ctx.role) ? q.eq('is_restricted', true) : q).limit(5000);
+  const { data } = await (isAdminRole(ctx.role) && !(await ownDealsOnly(ctx.userId)) ? q.eq('is_restricted', true) : q).limit(5000);
   const hidden = (data ?? [])
     .filter(d => d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId))
     .map(d => d.id as string);

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isAdminRole, type CrmContext } from '@/lib/crm-auth';
+import { isAdminRole, type CrmContext, lockedClientIds } from '@/lib/crm-auth';
 import { normalizeAddress } from '@/lib/broker-ingest/upsert';
 
 export type OwnerSuggestion = { contact_id: string; name: string; email: string | null; ownerName: string; via: string };
@@ -8,7 +8,7 @@ export type OwnerSuggestion = { contact_id: string; name: string; email: string 
  * Who probably owns this property: the Property DB record for the same street address carries the county owner (and sometimes the CRM contact already tied to it).
  * That owner is matched against the caller's contacts. Suggestions only: nothing is linked until a person taps "Link as Landlord".
  */
-export async function ownerCandidates(db: SupabaseClient, ctx: Pick<CrmContext, 'role' | 'businessUnit'>, l: { address?: string | null; name?: string | null; business_unit?: string | null }): Promise<OwnerSuggestion[]> {
+export async function ownerCandidates(db: SupabaseClient, ctx: Pick<CrmContext, 'role' | 'businessUnit' | 'userId'>, l: { address?: string | null; name?: string | null; business_unit?: string | null }): Promise<OwnerSuggestion[]> {
   const unit = String(l.business_unit ?? ctx.businessUnit ?? 'commercial');
   const key = normalizeAddress(String(l.address ?? '')) || normalizeAddress(String(l.name ?? ''));
   if (!key || !/^\d/.test(key)) return [];
@@ -19,7 +19,8 @@ export async function ownerCandidates(db: SupabaseClient, ctx: Pick<CrmContext, 
     const { data: loose } = await db.from('crm_prospective_properties').select(cols).eq('business_unit', unit).like('address_key', `${head}%`).limit(8);
     rows = (loose ?? []).filter(r => { const nk = normalizeAddress(String(r.address ?? '')); return nk === key || nk.startsWith(key) || key.startsWith(nk); });
   }
-  const visible = (c: { business_unit: string | null; lead_hold: boolean | null }) => !(c.lead_hold && ctx.role !== 'super_admin') && (isAdminRole(ctx.role) || c.business_unit === ctx.businessUnit);
+  const locked = await lockedClientIds(ctx);
+  const visible = (c: { id: string; business_unit: string | null; lead_hold: boolean | null }) => !locked.has(c.id) && !(c.lead_hold && ctx.role !== 'super_admin') && (isAdminRole(ctx.role) || c.business_unit === ctx.businessUnit);
   const out: OwnerSuggestion[] = []; const seen = new Set<string>();
   const add = (c: { id: string; first_name: string | null; last_name: string | null; business_name: string | null; email: string | null }, ownerName: string, via: string) => {
     if (seen.has(c.id)) return; seen.add(c.id);
