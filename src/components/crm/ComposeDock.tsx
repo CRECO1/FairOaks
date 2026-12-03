@@ -5,8 +5,8 @@ import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import DraftsSection from './DraftsSection';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
-import { loadGmailDraftFiles, hasGmailSignature, type GmailDraftFiles } from '@/lib/gmail-draft-files';
-import { listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts';
+import { loadGmailDraftFiles, reloadGmailDraftFiles, hasGmailSignature, type GmailDraftFiles } from '@/lib/gmail-draft-files';
+import { getDraft, listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts';
 
 // The Gmail-style Compose window: docked bottom-right on desktop, full-screen on a phone, reachable from
 // every page, minimisable so you can keep working in the CRM while it waits. It writes to ANYONE — the
@@ -61,6 +61,8 @@ export default function ComposeDock(props: {
   // Files belonging to a Gmail draft opened here. Until they are all on this message it must not be sent: sending discards the
   // Gmail original, which would take the only copy with it. null = nothing outstanding.
   const [gmailBlock, setGmailBlock] = useState<string | null>(null);
+  // The Gmail draft this message came from, whether opened from Gmail's list or from the CRM's saved copy of it.
+  const [gmailId, setGmailId] = useState<string | undefined>(undefined);
 
   // Someone pressed Compose (or an Email button): open a fresh window, pre-addressed if we were told who to.
   useEffect(() => {
@@ -74,10 +76,13 @@ export default function ComposeDock(props: {
     setOpen(true);
     setGmailBlock(null);
     const gf = request.gmailFiles;
-    if (gf?.files.length) {
+    const gid = request.gmailDraftId ?? (request.resumeKey ? getDraft(request.resumeKey)?.context.gmail?.draftId : undefined);
+    setGmailId(gid);
+    const loading = gf ? (gf.files.length ? loadGmailDraftFiles(gf, props.accessToken) : null) : gid ? reloadGmailDraftFiles(gid, props.accessToken) : null;
+    if (loading) {
       const nonce = request.nonce;
       setGmailBlock('Still bringing over the files from your Gmail draft — try again in a moment.');
-      void loadGmailDraftFiles(gf, props.accessToken).then(r => {
+      void loading.then(r => {
         if (lastNonce.current !== nonce) return; // another message was opened meanwhile
         if ('error' in r) { setGmailBlock(r.error); props.notify(r.error); return; }
         setAttachments(prev => [...r.files, ...prev]);
@@ -147,7 +152,7 @@ export default function ComposeDock(props: {
     setSending(true);
     try {
       const messageHtml = bodyRef.current?.innerHTML ?? '';
-      const sig = request?.gmailDraftId && hasGmailSignature(messageHtml) ? '' : props.signature ?? '';
+      const sig = gmailId && hasGmailSignature(messageHtml) ? '' : props.signature ?? '';
       const fullBody = sig ? `${messageHtml}${gmailSignatureBlock(sig)}` : messageHtml || '&nbsp;';
       const res = await fetch('/api/crm/scheduled-emails', {
         method: 'POST',
@@ -169,7 +174,7 @@ export default function ComposeDock(props: {
       window.dispatchEvent(new Event('crm-scheduled-changed'));
       if (bodyRef.current) bodyRef.current.innerHTML = '';
       setOpen(false); setAttachments([]); setCrmFiles([]);
-      void dropGmailOriginal(request?.gmailDraftId);
+      void dropGmailOriginal(gmailId);
     } catch (err) {
       console.error(err);
       props.notify('Could not schedule it — check your connection and try again');
@@ -185,7 +190,7 @@ export default function ComposeDock(props: {
   }
 
   async function send() {
-    const gmailDraftId = request?.gmailDraftId;
+    const gmailDraftId = gmailId;
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
     if (gmailBlock) { props.notify(gmailBlock); return; }
@@ -277,7 +282,7 @@ export default function ComposeDock(props: {
           followUp={followUp} setFollowUp={setFollowUp}
           subject={subject} setSubject={setSubject}
           suggest={props.suggest} nameFor={props.nameFor}
-          draftKey={draftKey} notify={props.notify}
+          draftKey={draftKey} draftContext={gmailId ? { kind: 'dock', gmail: { draftId: gmailId } } : undefined} notify={props.notify}
           bodyRef={bodyRef} attachments={attachments} setAttachments={setAttachments}
           crmFiles={{ ctx: { email: to.split(/[,;]+/).map(x => x.trim()).filter(Boolean).map(x => x.match(/<([^>]+)>/)?.[1] ?? x)[0], searchable: true }, items: crmFiles, setItems: setCrmFiles }}
           signature={props.signature} onSyncSignature={props.onSyncSignature}

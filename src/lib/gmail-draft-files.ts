@@ -21,4 +21,17 @@ export async function loadGmailDraftFiles(d: GmailDraftFiles, accessToken: strin
   }
 }
 
+/** A reopened CRM copy: read the Gmail draft as it is now (editing it there changes its message id), then its files. */
+export async function reloadGmailDraftFiles(draftId: string, accessToken: string, get: typeof fetch = fetch): Promise<{ files: File[] } | { error: string }> {
+  try {
+    const r = await get(`/api/gmail/drafts?id=${encodeURIComponent(draftId)}`, { headers: { Authorization: `Bearer ${accessToken}` }, cache: 'no-store' });
+    if (r.status === 404) return { error: 'The Gmail draft this copy came from is gone (sent or discarded). Check Sent before sending again; to send it anyway, start a new message.' };
+    const d = r.ok ? (await r.json()).draft : null;
+    if (!d) throw new Error(String(r.status));
+    return d.files.length ? loadGmailDraftFiles({ messageId: d.messageId, files: d.files }, accessToken, get) : { files: [] };
+  } catch {
+    return { error: 'Couldn’t check the Gmail draft for its files. Close this window and open it again.' };
+  }
+}
+
 export const hasGmailSignature = (html: string) => /(class|data-smartmail)="[^"]*gmail_signature/.test(html);
