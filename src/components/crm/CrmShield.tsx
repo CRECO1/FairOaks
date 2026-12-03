@@ -1,29 +1,27 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 /**
  * Screen protection for the CRM.
  *
  * Honest limit, up front: no web page can stop a screenshot. The operating
  * system takes it, and a phone camera pointed at the monitor needs no software
- * at all. What a page CAN do is make a screenshot traceable and inconvenient,
- * and make copying the book out of the page harder than looking at it:
+ * at all. What a page CAN do is make a screenshot inconvenient, and make
+ * copying the book out of the page harder than looking at it. There is no
+ * on-screen watermark: it was removed because it looked bad.
  *
- *  1. WATERMARK. Every screen carries the viewer's name, email and the date,
- *     faintly, across the whole page. A screenshot that leaves the brokerage
- *     says who took it.
- *  2. BLUR WHEN UNFOCUSED. The Windows snipping tool and most capture apps take
+ *  1. BLUR WHEN UNFOCUSED. The Windows snipping tool and most capture apps take
  *     focus before they capture, so the CRM blurs whenever the window loses
  *     focus and clears the moment the agent clicks back in.
- *  3. SCREENSHOT KEYS. PrintScreen and the macOS capture shortcuts blank the
+ *  2. SCREENSHOT KEYS. PrintScreen and the macOS capture shortcuts blank the
  *     clipboard, blur the page briefly, and are logged to audit_logs.
- *  4. NO COPY. Selecting, copying, right-clicking and dragging CRM data is
+ *  3. NO COPY. Selecting, copying, right-clicking and dragging CRM data is
  *     switched off — except inside inputs and editors, where agents type.
  *     Attempts are logged.
- *  5. NO PRINT of the CRM screen itself (the watermark prints if it's tried).
+ *  4. NO PRINT of the CRM screen itself.
  *
- * The account owner (super_admin) is exempt from 1–5. Everyone else gets them.
+ * The account owner (super_admin) is exempt from 1–4. Everyone else gets them.
  *
  * Automated browsers are handled separately by detectAutomation() below, which
  * CRMApp checks before it renders anything.
@@ -69,8 +67,8 @@ export function reportSecurityEvent(token: string | undefined, kind: 'automation
   }).catch(() => { /* logging never blocks the CRM */ });
 }
 
-export default function CrmShield({ name, email, token, page, exempt }: {
-  name: string; email: string; token?: string; page?: string; exempt: boolean;
+export default function CrmShield({ token, page, exempt }: {
+  token?: string; page?: string; exempt: boolean;
 }) {
   const lastLog = useRef<Record<string, number>>({});
   const tokenRef = useRef(token); tokenRef.current = token;
@@ -164,15 +162,6 @@ export default function CrmShield({ name, email, token, page, exempt }: {
     };
   }, [exempt]);
 
-  // Tiled watermark as an SVG background: one element, no layout cost.
-  const watermark = useMemo(() => {
-    if (exempt) return '';
-    const stamp = `${name} · ${email} · ${new Date().toLocaleDateString('en-US')}`;
-    const esc = stamp.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="420" height="220"><text x="0" y="130" transform="rotate(-24 210 110)" font-family="DM Sans, Arial, sans-serif" font-size="14" fill="rgba(17,24,39,0.07)">${esc}</text></svg>`;
-    return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
-  }, [exempt, name, email]);
-
   if (exempt) return null;
   return (
     <>
@@ -185,7 +174,6 @@ export default function CrmShield({ name, email, token, page, exempt }: {
         html.crm-shielded .crm-shield-veil{display:flex;}
         @media print{html.crm-protected body:not(:has(.crm-print-allowed)) .crm-app-shell{display:none !important;}}
       `}</style>
-      <div aria-hidden className="crm-watermark" style={{ position: 'fixed', inset: 0, zIndex: 2147483000, pointerEvents: 'none', backgroundImage: watermark, backgroundRepeat: 'repeat' }} />
       <div aria-hidden className="crm-shield-veil" style={{ position: 'fixed', inset: 0, zIndex: 2147483001, alignItems: 'center', justifyContent: 'center', pointerEvents: 'none', fontFamily: "'DM Sans',sans-serif", fontSize: 15, fontWeight: 600, color: '#374151' }}>
         <span style={{ background: 'rgba(255,255,255,.92)', padding: '12px 18px', borderRadius: 10, boxShadow: '0 4px 20px rgba(0,0,0,.12)' }}>Click to return to the CRM</span>
       </div>
