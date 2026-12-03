@@ -1,5 +1,6 @@
 import type { DriveContext } from '@/lib/drive-server';
 import type { FeedData } from '@/lib/drive-sheet';
+import { buildCampBullis, buildVantage } from '@/lib/drive-sheet-feeds-campaign';
 import { buildFrenchCalls, buildFrenchTenants } from '@/lib/drive-sheet-feeds-french';
 import { buildRobertCardNotes, buildRobertActivity } from '@/lib/drive-sheet-feeds-card-notes';
 import { buildBrianEmails, buildBrianSummary, buildRobertEmails, buildRobertSummary } from '@/lib/drive-sheet-feeds-robert';
@@ -12,6 +13,8 @@ const BUILDERS = {
   elkhorn_calls: { name: 'Call Log', build: buildCalls },
   french_pl_tenants: { name: 'Emailed Businesses', build: buildFrenchTenants },
   french_pl_calls: { name: 'Call Log', build: buildFrenchCalls },
+  camp_bullis_calls: { name: 'Camp Bullis', build: buildCampBullis },
+  vantage_calls: { name: '8026 Vantage', build: buildVantage },
   robert_emails: { name: 'Robert’s outreach emails', build: buildRobertEmails },
   robert_summary: { name: 'Open + reply rates', build: buildRobertSummary },
   brian_summary: { name: 'Open + reply rates', build: buildBrianSummary },

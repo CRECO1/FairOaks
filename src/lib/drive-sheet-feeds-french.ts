@@ -31,7 +31,7 @@ function typeOf(tags: string[] | null | undefined): string {
 }
 
 /** Read how Zack / Brian reached people: the Calling Log, plus the call + meeting entries on the contact card (Call Queue). */
-async function loadTouches(dc: DriveContext, ids: string[]): Promise<Map<string, Touch[]>> {
+export async function loadTouches(dc: DriveContext, ids: string[]): Promise<Map<string, Touch[]>> {
   const out = new Map<string, Touch[]>(); const add = (id: string, t: Touch) => out.set(id, [...(out.get(id) ?? []), t]);
   const { data: profs } = await dc.admin.from('crm_profiles').select('id,first_name');
   const name = new Map((profs ?? []).map(p => [p.id as string, String(p.first_name ?? '').split(' ')[0]]));
