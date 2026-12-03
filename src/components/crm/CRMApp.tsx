@@ -26,7 +26,7 @@ import CardDrafts from './CardDrafts';
 import ThreadAssist from './ThreadAssist';
 import DealEmailBar, { agoLabel, type EmailFilter } from './DealEmailBar';
 import EmailThreadHeader from './EmailThreadHeader';
-import { foldCopies, openCount } from '@/lib/send-copies';
+import { foldCopies, openCount, stripSentNote, byOpens } from '@/lib/send-copies';
 import CallSplit from './CallSplit';
 import PropertyIntelCard, { type IntelData } from './PropertyIntelCard';
 import { friendlyTitle } from '@/lib/esign-title';
@@ -671,7 +671,7 @@ function CopiesMessage({ copies, lead, resolve, ...rest }: Omit<React.ComponentP
     <div>
       <div style={{ padding: '10px 16px', background: 'var(--k-f9fafb)', borderBottom: '1px solid var(--k-f0f0f0)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
         <span style={{ fontWeight: 700, color: 'var(--k-374151)', marginRight: 4 }}>Sent separately to {copies.length} · {opened} opened</span>
-        {copies.map(c => { const n = openCount(c), at = c.last_opened_at ?? c.opened_at; return (
+        {byOpens(copies).map(c => { const n = openCount(c), at = c.last_opened_at ?? c.opened_at; return (
           <span key={c.id} title={at ? `Last opened ${openWhen(at)}` : 'No open recorded yet'} style={{ padding: '2px 8px', borderRadius: 10, background: n ? 'var(--k-d1fae5)' : 'var(--k-f3f4f6)', color: n ? 'var(--k-065f46)' : 'var(--k-6b7280)', fontWeight: n ? 600 : 400 }}>
             {n ? '👁' : '○'} {nameOf(c)}{n > 1 ? ` ${n}×` : ''}
           </span>
@@ -723,7 +723,8 @@ const CUTOFF_PATTERNS = [
   /^[-_]{3,}/,
 ];
 
-function cleanEmailBody(raw: string): string {
+function cleanEmailBody(source: string): string {
+  const raw = stripSentNote(source);
   // If HTML email, convert to plain text first
   let text = /<[a-z][\s\S]*>/i.test(raw) ? htmlToPlainText(raw) : raw;
 
@@ -12866,6 +12867,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   {(() => {
                     const tracked = dealEmails.filter(e => e.direction === 'sent' && e.tracked);
                     if (!tracked.length) return null;
+                    // An email sent separately to several people counts once, as in the tracking view.
+                    const emails = foldCopies(tracked), openedEmails = emails.filter(g => g.some(e => e.opened_at)).length;
                     const opened = tracked.filter(e => e.opened_at);
                     const opens = tracked.reduce((t, e) => t + (e.open_count ?? (e.opened_at ? 1 : 0)), 0);
                     const last = opened.map(e => e.last_opened_at ?? e.opened_at!).sort().pop();
@@ -12877,8 +12880,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     );
                     return (
                       <div title="Opens are approximate: some mail apps load images automatically, and some block them." style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                        {stat('Sent', String(tracked.length))}
-                        {stat('Opened', `${opened.length} · ${Math.round((opened.length / tracked.length) * 100)}%`, opened.length ? 'var(--k-065f46)' : undefined)}
+                        {stat('Sent', String(emails.length))}
+                        {stat('Opened', `${openedEmails} · ${Math.round((openedEmails / emails.length) * 100)}%`, openedEmails ? 'var(--k-065f46)' : undefined)}
                         {stat('Total opens', String(opens))}
                         {stat('Last opened', last ? openWhen(last) : '—')}
                       </div>

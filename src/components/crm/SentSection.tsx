@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import { foldCopies } from '@/lib/send-copies';
+import { foldCopies, stripSentNote, byOpens } from '@/lib/send-copies';
 
 // Sent page (Zack, 2026-10-28): every email sent from the CRM with its open tracking: who opened, how often,
 // and when last. Drafts have their own page (DraftsSection). Only rows with tracked = true carried a pixel.
@@ -32,7 +32,7 @@ const firstAddr = (raw: string | null | undefined) => {
   return m ? { name: m[1].trim(), email: m[2].trim() } : { name: '', email: first };
 };
 // Logged bodies are plain text but can still carry entities (&nbsp; from the editor).
-const snippet = (body: string) => body.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').slice(0, 120);
+const snippet = (body: string) => stripSentNote(body).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').slice(0, 120);
 const opens = (r: SentRow) => r.open_count ?? (r.opened_at ? 1 : 0);
 const DAY_MS = 86_400_000;
 const rel = (iso: string) => { const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000)); if (s < 60) return 'just now'; const m = Math.round(s / 60); if (m < 60) return `${m} min ago`; const h = Math.round(m / 60); if (h < 24) return `${h} hr ago`; const d = Math.round(h / 24); return `${d} day${d === 1 ? '' : 's'} ago`; };
@@ -193,7 +193,7 @@ export default function SentSection(p: Props & { embedded?: boolean }) {
   // The folded row for an email sent separately to several people; tap to see each copy.
   const groupRow = (g: SentRow[], i: number, showHeader: boolean) => {
     const r = g[0], open = expanded.has(r.id), n = g.filter(x => x.opened_at).length;
-    const names = g.map(x => { const a = firstAddr(x.to_email); return { id: x.id, name: a.name || p.nameFor(a.email) || a.email, n: opens(x) }; });
+    const names = byOpens(g).map(x => { const a = firstAddr(x.to_email); return { id: x.id, name: a.name || p.nameFor(a.email) || a.email, n: opens(x) }; });
     const waitDays = Math.floor((Date.now() - new Date(r.created_at).getTime()) / DAY_MS);
     const toggle = () => setExpanded(prev => { const next = new Set(prev); if (!next.delete(r.id)) next.add(r.id); return next; });
     return (
@@ -204,15 +204,15 @@ export default function SentSection(p: Props & { embedded?: boolean }) {
           {avatar(names[0].name)}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{names[0].name}<span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> +{g.length - 1}</span></span>
+              <span style={{ fontSize: 14, color: 'var(--k-111)', flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                {names.slice(0, 4).map((x, k) => <React.Fragment key={x.id}>{k > 0 && ', '}<span style={{ fontWeight: x.n ? 700 : 400, color: x.n ? undefined : 'var(--k-6b7280)' }}>{x.name}{x.n > 1 ? ` ${x.n}×` : ''}</span></React.Fragment>)}
+                {names.length > 4 && <span style={{ color: 'var(--k-9ca3af)' }}> +{names.length - 4} more</span>}
+              </span>
               <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(r.created_at)}>{when(r.created_at)} {open ? '▾' : '▸'}</span>
             </div>
             <div style={{ fontSize: 13, color: 'var(--k-374151)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               <b style={{ fontWeight: 600 }}>{r.subject || '(no subject)'}</b>
               {r.body && <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet(r.body)}</span>}
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--k-6b7280)', marginTop: 4, overflowWrap: 'anywhere' }}>
-              {names.map(x => `${x.n ? '👁' : '○'} ${x.name}${x.n > 1 ? ` ${x.n}×` : ''}`).join(' · ')}
             </div>
             <div style={{ marginTop: 5 }}>
               <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, fontWeight: 600, background: n ? 'var(--k-ecfdf5)' : 'var(--k-f3f4f6)', color: n ? 'var(--k-065f46)' : 'var(--k-9ca3af)' }}>

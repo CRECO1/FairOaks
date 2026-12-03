@@ -32,3 +32,9 @@ export function foldCopies<T extends CopyRow>(rows: T[]): T[][] {
 }
 
 export const openCount = (r: CopyRow) => Math.max(r.open_count ?? 0, r.opened_at ? 1 : 0);
+
+/** Drops the "Sent to a, b — reply to include everyone." line gmail-send puts on top of each separate copy, so previews start with the message. */
+export const stripSentNote = (body: string) => body.replace(/^\s*Sent to .{0,400}? — reply to include everyone\.\s*/i, '');
+
+/** Opened first (most opens first), then not opened: the people worth a call lead the line. */
+export const byOpens = <T extends CopyRow>(copies: T[]) => [...copies].sort((a, b) => openCount(b) - openCount(a));
