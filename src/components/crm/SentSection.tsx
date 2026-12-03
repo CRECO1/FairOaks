@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { foldCopies } from '@/lib/send-copies';
 
 // Sent page (Zack, 2026-10-28): every email sent from the CRM with its open tracking: who opened, how often,
 // and when last. Drafts have their own page (DraftsSection). Only rows with tracked = true carried a pixel.
@@ -77,29 +78,36 @@ export default function SentSection(p: Props & { embedded?: boolean }) {
     return () => { live = false; };
   }, [scope, addrKey]);
 
+  // One entry per email sent: copies sent separately ("See who opens it") count, filter and sort as one.
+  const sends = useMemo(() => foldCopies(sent ?? []), [sent]);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const total = (g: SentRow[]) => g.reduce((t, r) => t + opens(r), 0);
+  const anyOpened = (g: SentRow[]) => g.some(r => r.opened_at);
+  const isHot = (g: SentRow[]) => g.some(r => opens(r) >= 3);
+  const lastOpen = (g: SentRow[]) => g.map(r => r.last_opened_at ?? r.opened_at ?? '').sort().pop() ?? '';
+
   const shown = useMemo(() => {
-    let rows = sent ?? [];
-    if (filter === 'opened') rows = rows.filter(r => r.opened_at);
-    if (filter === 'unopened') rows = rows.filter(r => !r.opened_at);
-    if (filter === 'hot') rows = rows.filter(r => opens(r) >= 3);
-    if (range !== 'all') { const cut = Date.now() - Number(range) * DAY_MS; rows = rows.filter(r => new Date(r.created_at).getTime() >= cut); }
+    let list = sends;
+    if (filter === 'opened') list = list.filter(anyOpened);
+    if (filter === 'unopened') list = list.filter(g => !anyOpened(g));
+    if (filter === 'hot') list = list.filter(isHot);
+    if (range !== 'all') { const cut = Date.now() - Number(range) * DAY_MS; list = list.filter(g => new Date(g[0].created_at).getTime() >= cut); }
     const needle = q.trim().toLowerCase();
-    if (needle) rows = rows.filter(r => `${r.to_email} ${r.cc_emails ?? ''} ${r.subject} ${p.nameFor(firstAddr(r.to_email).email) ?? ''}`.toLowerCase().includes(needle));
-    if (sort === 'opened') rows = [...rows].sort((a, b) => (b.last_opened_at ?? b.opened_at ?? '').localeCompare(a.last_opened_at ?? a.opened_at ?? ''));
-    if (sort === 'opens') rows = [...rows].sort((a, b) => opens(b) - opens(a));
-    return rows;
-  }, [sent, filter, sort, range, q, p]);
+    if (needle) list = list.filter(g => g.some(r => `${r.to_email} ${r.cc_emails ?? ''} ${r.subject} ${p.nameFor(firstAddr(r.to_email).email) ?? ''}`.toLowerCase().includes(needle)));
+    if (sort === 'opened') list = [...list].sort((a, b) => lastOpen(b).localeCompare(lastOpen(a)));
+    if (sort === 'opens') list = [...list].sort((a, b) => total(b) - total(a));
+    return list;
+  }, [sends, filter, sort, range, q, p]);
 
   const stats = useMemo(() => {
-    const rows = sent ?? [];
-    const opened = rows.filter(r => r.opened_at).length;
+    const opened = sends.filter(anyOpened).length;
     return {
-      sent: rows.length, opened,
-      pct: rows.length ? Math.round((opened / rows.length) * 100) : 0,
-      total: rows.reduce((t, r) => t + opens(r), 0),
-      hot: rows.filter(r => opens(r) >= 3).length,
+      sent: sends.length, opened,
+      pct: sends.length ? Math.round((opened / sends.length) * 100) : 0,
+      total: sends.reduce((t, g) => t + total(g), 0),
+      hot: sends.filter(isHot).length,
     };
-  }, [sent]);
+  }, [sends]);
 
   // ── bits ──
   const chip = (on: boolean): React.CSSProperties => ({
@@ -133,6 +141,90 @@ export default function SentSection(p: Props & { embedded?: boolean }) {
       <div style={{ fontSize: 13, marginTop: 6 }}>{sub}</div>
     </div>
   );
+
+  const row = (r: SentRow, i: number, showHeader: boolean, nested = false) => {
+            const a = firstAddr(r.to_email);
+            const name = a.name || p.nameFor(a.email) || a.email;
+            const n = opens(r);
+            const more = (r.to_email.split(',').length - 1) + (r.cc_emails ? r.cc_emails.split(',').length : 0);
+            const g = dayLabel(r.created_at);
+            const waitDays = Math.floor((Date.now() - new Date(r.created_at).getTime()) / DAY_MS);
+            return (
+              <React.Fragment key={r.id}>
+              {showHeader && <div style={{ padding: '7px 14px', fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', background: 'var(--k-fafafa)', borderTop: i ? '1px solid var(--k-f0f0f0)' : 'none', borderBottom: '1px solid var(--k-f0f0f0)' }}>{g}</div>}
+              <div onClick={() => { if (r.deal_id && p.dealLabel(r.deal_id)) p.onOpenDeal(r.deal_id); else if (r.client_id) p.onOpenContact(r.client_id); }}
+                style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: nested ? '10px 14px 10px 44px' : '12px 14px', background: nested ? 'var(--k-fafafa)' : undefined, borderTop: (i || nested) && !showHeader ? '1px solid var(--k-f0f0f0)' : 'none', cursor: r.deal_id || r.client_id ? 'pointer' : 'default' }}>
+                {avatar(name)}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                    <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
+                      {name}{more > 0 && <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> +{more}</span>}
+                    </span>
+                    <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(r.created_at)}>{when(r.created_at)}</span>
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--k-374151)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <b style={{ fontWeight: 600 }}>{r.subject || '(no subject)'}</b>
+                    {r.body && <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet(r.body)}</span>}
+                  </div>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 5, flexWrap: 'wrap' }}>
+                    {r.opened_at ? (
+                      <span title={`First opened ${whenLong(r.opened_at)}`} style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, fontWeight: 600, background: n >= 3 ? 'var(--k-fef3c7)' : 'var(--k-ecfdf5)', color: n >= 3 ? 'var(--k-92400e)' : 'var(--k-065f46)' }}>
+                        {n >= 3 ? '🔥' : '👁'} Opened{n > 1 ? ` ${n}×` : ''} · {rel(r.last_opened_at ?? r.opened_at)}
+                      </span>
+                    ) : (
+                      <span title="No open recorded yet" style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, background: waitDays >= 3 ? 'var(--k-fdf6e8)' : 'var(--k-f3f4f6)', color: waitDays >= 3 ? 'var(--k-92400e)' : 'var(--k-9ca3af)', fontWeight: waitDays >= 3 ? 600 : 400 }}>{waitDays >= 3 ? `⏳ Not opened · ${waitDays} days` : 'Not opened'}</span>
+                    )}
+                    {r.attachments && r.attachments.length > 0 && (
+                      <span title={r.attachments.map(x => x.name).join('\n')} style={{ fontSize: 12, color: 'var(--k-6b7280)' }}>📎 {r.attachments.length === 1 ? r.attachments[0].name.slice(0, 40) : `${r.attachments.length} attachments`}</span>
+                    )}
+                    {context(r.deal_id, r.client_id)}
+                    {scope === 'team' && <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>from {r.from_email}</span>}
+                    {p.onFollowUp && a.email && (
+                      <button type="button" onClick={e => { e.stopPropagation(); p.onFollowUp!({ to: a.email, name: a.name || name, subject: /^re:/i.test(r.subject) ? r.subject : `Re: ${r.subject}`, dealId: r.deal_id, clientId: r.client_id, threadId: r.gmail_thread_id, inReplyTo: r.rfc_message_id }); }}
+                        title="Write a follow-up to this person" style={{ marginLeft: 'auto', border: '1px solid var(--k-d1d5db)', background: 'var(--k-fff)', color: 'var(--k-374151)', borderRadius: 10, padding: '2px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>↩ Follow up</button>
+                    )}
+                  </div>
+                </div>
+              </div>
+              </React.Fragment>
+            );
+  };
+
+  // The folded row for an email sent separately to several people; tap to see each copy.
+  const groupRow = (g: SentRow[], i: number, showHeader: boolean) => {
+    const r = g[0], open = expanded.has(r.id), n = g.filter(x => x.opened_at).length;
+    const names = g.map(x => { const a = firstAddr(x.to_email); return { id: x.id, name: a.name || p.nameFor(a.email) || a.email, n: opens(x) }; });
+    const waitDays = Math.floor((Date.now() - new Date(r.created_at).getTime()) / DAY_MS);
+    const toggle = () => setExpanded(prev => { const next = new Set(prev); if (!next.delete(r.id)) next.add(r.id); return next; });
+    return (
+      <React.Fragment key={r.id}>
+        {showHeader && <div style={{ padding: '7px 14px', fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', background: 'var(--k-fafafa)', borderTop: i ? '1px solid var(--k-f0f0f0)' : 'none' }}>{dayLabel(r.created_at)}</div>}
+        <div role="button" tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
+          style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 14px', borderTop: i && !showHeader ? '1px solid var(--k-f0f0f0)' : 'none', cursor: 'pointer' }}>
+          {avatar(names[0].name)}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>{names[0].name}<span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> +{g.length - 1}</span></span>
+              <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(r.created_at)}>{when(r.created_at)} {open ? '▾' : '▸'}</span>
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--k-374151)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <b style={{ fontWeight: 600 }}>{r.subject || '(no subject)'}</b>
+              {r.body && <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet(r.body)}</span>}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--k-6b7280)', marginTop: 4, overflowWrap: 'anywhere' }}>
+              {names.map(x => `${x.n ? '👁' : '○'} ${x.name}${x.n > 1 ? ` ${x.n}×` : ''}`).join(' · ')}
+            </div>
+            <div style={{ marginTop: 5 }}>
+              <span style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, fontWeight: 600, background: n ? 'var(--k-ecfdf5)' : 'var(--k-f3f4f6)', color: n ? 'var(--k-065f46)' : 'var(--k-9ca3af)' }}>
+                {n ? `👁 ${n} of ${g.length} opened · ${rel(lastOpen(g))}` : waitDays >= 3 ? `⏳ Not opened · ${waitDays} days` : `0 of ${g.length} opened`}
+              </span>
+            </div>
+          </div>
+        </div>
+        {open && g.map((x, k) => row(x, k, false, true))}
+      </React.Fragment>
+    );
+  };
 
   return (
     <div style={p.embedded ? undefined : { maxWidth: 980, margin: '0 auto', padding: p.isMobile ? '12px 12px 96px' : '20px 24px 48px' }}>
@@ -180,52 +272,9 @@ export default function SentSection(p: Props & { embedded?: boolean }) {
       : shown.length === 0 ? (sent.length ? empty('Nothing matches', 'Try another filter or search.') : empty('No tracked email yet', 'Emails you send from a deal, a contact card or the Compose button show up here with their opens.'))
       : (
         <div style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, overflow: 'hidden' }}>
-          {shown.map((r, i) => {
-            const a = firstAddr(r.to_email);
-            const name = a.name || p.nameFor(a.email) || a.email;
-            const n = opens(r);
-            const more = (r.to_email.split(',').length - 1) + (r.cc_emails ? r.cc_emails.split(',').length : 0);
-            const g = dayLabel(r.created_at), showHeader = sort === 'sent' && (i === 0 || dayLabel(shown[i - 1].created_at) !== g);
-            const waitDays = Math.floor((Date.now() - new Date(r.created_at).getTime()) / DAY_MS);
-            return (
-              <React.Fragment key={r.id}>
-              {showHeader && <div style={{ padding: '7px 14px', fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', background: 'var(--k-fafafa)', borderTop: i ? '1px solid var(--k-f0f0f0)' : 'none', borderBottom: '1px solid var(--k-f0f0f0)' }}>{g}</div>}
-              <div onClick={() => { if (r.deal_id && p.dealLabel(r.deal_id)) p.onOpenDeal(r.deal_id); else if (r.client_id) p.onOpenContact(r.client_id); }}
-                style={{ display: 'flex', gap: 12, alignItems: 'flex-start', padding: '12px 14px', borderTop: i && !showHeader ? '1px solid var(--k-f0f0f0)' : 'none', cursor: r.deal_id || r.client_id ? 'pointer' : 'default' }}>
-                {avatar(name)}
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-                    <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
-                      {name}{more > 0 && <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> +{more}</span>}
-                    </span>
-                    <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(r.created_at)}>{when(r.created_at)}</span>
-                  </div>
-                  <div style={{ fontSize: 13, color: 'var(--k-374151)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    <b style={{ fontWeight: 600 }}>{r.subject || '(no subject)'}</b>
-                    {r.body && <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet(r.body)}</span>}
-                  </div>
-                  <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginTop: 5, flexWrap: 'wrap' }}>
-                    {r.opened_at ? (
-                      <span title={`First opened ${whenLong(r.opened_at)}`} style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, fontWeight: 600, background: n >= 3 ? 'var(--k-fef3c7)' : 'var(--k-ecfdf5)', color: n >= 3 ? 'var(--k-92400e)' : 'var(--k-065f46)' }}>
-                        {n >= 3 ? '🔥' : '👁'} Opened{n > 1 ? ` ${n}×` : ''} · {rel(r.last_opened_at ?? r.opened_at)}
-                      </span>
-                    ) : (
-                      <span title="No open recorded yet" style={{ fontSize: 12, padding: '2px 8px', borderRadius: 10, background: waitDays >= 3 ? 'var(--k-fdf6e8)' : 'var(--k-f3f4f6)', color: waitDays >= 3 ? 'var(--k-92400e)' : 'var(--k-9ca3af)', fontWeight: waitDays >= 3 ? 600 : 400 }}>{waitDays >= 3 ? `⏳ Not opened · ${waitDays} days` : 'Not opened'}</span>
-                    )}
-                    {r.attachments && r.attachments.length > 0 && (
-                      <span title={r.attachments.map(x => x.name).join('\n')} style={{ fontSize: 12, color: 'var(--k-6b7280)' }}>📎 {r.attachments.length === 1 ? r.attachments[0].name.slice(0, 40) : `${r.attachments.length} attachments`}</span>
-                    )}
-                    {context(r.deal_id, r.client_id)}
-                    {scope === 'team' && <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>from {r.from_email}</span>}
-                    {p.onFollowUp && a.email && (
-                      <button type="button" onClick={e => { e.stopPropagation(); p.onFollowUp!({ to: a.email, name: a.name || name, subject: /^re:/i.test(r.subject) ? r.subject : `Re: ${r.subject}`, dealId: r.deal_id, clientId: r.client_id, threadId: r.gmail_thread_id, inReplyTo: r.rfc_message_id }); }}
-                        title="Write a follow-up to this person" style={{ marginLeft: 'auto', border: '1px solid var(--k-d1d5db)', background: 'var(--k-fff)', color: 'var(--k-374151)', borderRadius: 10, padding: '2px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>↩ Follow up</button>
-                    )}
-                  </div>
-                </div>
-              </div>
-              </React.Fragment>
-            );
+          {shown.map((g, i) => {
+            const showHeader = sort === 'sent' && (i === 0 || dayLabel(shown[i - 1][0].created_at) !== dayLabel(g[0].created_at));
+            return g.length > 1 ? groupRow(g, i, showHeader) : row(g[0], i, showHeader);
           })}
         </div>
       )}

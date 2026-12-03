@@ -26,6 +26,7 @@ import CardDrafts from './CardDrafts';
 import ThreadAssist from './ThreadAssist';
 import DealEmailBar, { agoLabel, type EmailFilter } from './DealEmailBar';
 import EmailThreadHeader from './EmailThreadHeader';
+import { foldCopies, openCount } from '@/lib/send-copies';
 import CallSplit from './CallSplit';
 import PropertyIntelCard, { type IntelData } from './PropertyIntelCard';
 import { friendlyTitle } from '@/lib/esign-title';
@@ -657,6 +658,29 @@ function ThreadMessage({ e, defaultOpen, striped, last, isMobile, onReply, onRep
         </div>
       )}
       {(e.gmail_message_id || e.attachments?.length) && <MessageAttachments emailId={e.id} isMobile={isMobile} dealId={dealId} onNote={onNote} none={Array.isArray(e.attachments) && e.attachments.length === 0} />}
+    </div>
+  );
+}
+
+// One email sent separately to several people ("See who opens it"): one message, with each person's opens listed above it.
+function CopiesMessage({ copies, lead, resolve, ...rest }: Omit<React.ComponentProps<typeof ThreadMessage>, 'e'> & { copies: DealEmail[]; lead: DealEmail }) {
+  const [each, setEach] = useState(false);
+  const nameOf = (c: DealEmail) => { const a = parseAddressList(c.to_email)[0]; return resolve ? resolve(a?.email ?? c.to_email) : emailDisplayName(c.to_email); };
+  const opened = copies.filter(c => openCount(c) > 0).length;
+  return (
+    <div>
+      <div style={{ padding: '10px 16px', background: 'var(--k-f9fafb)', borderBottom: '1px solid var(--k-f0f0f0)', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12.5 }}>
+        <span style={{ fontWeight: 700, color: 'var(--k-374151)', marginRight: 4 }}>Sent separately to {copies.length} · {opened} opened</span>
+        {copies.map(c => { const n = openCount(c), at = c.last_opened_at ?? c.opened_at; return (
+          <span key={c.id} title={at ? `Last opened ${openWhen(at)}` : 'No open recorded yet'} style={{ padding: '2px 8px', borderRadius: 10, background: n ? 'var(--k-d1fae5)' : 'var(--k-f3f4f6)', color: n ? 'var(--k-065f46)' : 'var(--k-6b7280)', fontWeight: n ? 600 : 400 }}>
+            {n ? '👁' : '○'} {nameOf(c)}{n > 1 ? ` ${n}×` : ''}
+          </span>
+        ); })}
+        <button type="button" onClick={() => setEach(v => !v)} style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: '4px 0', cursor: 'pointer', fontSize: 12, color: 'var(--k-6b7280)', textDecoration: 'underline' }}>{each ? 'Show as one' : 'Show each copy'}</button>
+      </div>
+      {each
+        ? copies.map((c, i) => <ThreadMessage {...rest} key={c.id} e={c} resolve={resolve} defaultOpen={false} last={rest.last && i === copies.length - 1} />)
+        : <ThreadMessage {...rest} key="one" resolve={resolve} e={{ ...lead, to_email: copies.map(c => c.to_email).join(', '), tracked: false, opened_at: null }} />}
     </div>
   );
 }
@@ -5095,7 +5119,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     return {
       expanded, onToggle, isMobile,
       label: who.label, initials, avatarColor: emailAvatarColor(who.primary || bareEmail(latest.from_email)),
-      count: threadEmails.length, people: everyone.size,
+      count: foldCopies(threadEmails).length, people: everyone.size,
+      openedOf: foldCopies(threadEmails).some(g => g.length > 1) ? (() => {
+        const tracked = sent.filter(e => e.tracked), key = (e: DealEmail) => bareEmail(e.to_email).toLowerCase();
+        return { opened: new Set(tracked.filter(e => openCount(e) > 0).map(key)).size, total: new Set(tracked.map(key)).size };
+      })() : undefined,
       subject: latest.subject, snippet: snippetOf(cleanEmailBody(latest.body ?? ''), 140) || (latest.attachments?.length ? `Attachment: ${latest.attachments[0].name}` : ''), prefix,
       dateLabel: shortEmailDate(latest.email_date), hasAttachments: threadEmails.some(m => (m.attachments?.length ?? 0) > 0),
       opens: opened.length > 0 ? sent.reduce((t, x) => t + (x.open_count ?? (x.opened_at ? 1 : 0)), 0) : sent.some(e => e.tracked) ? 0 : null,
@@ -12911,12 +12939,16 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                       }} />
                                   );
                                 })()}
-                                {sortedEmails(threadEmails).map((e, idx, arr) => (
-                                  <ThreadMessage key={e.id} e={e} isMobile={isMobile} resolve={resolverFor(threadEmails)} dealId={activeDeal?.id} onNote={showToast} striped={idx % 2 === 0} last={idx === arr.length - 1} defaultOpen={idx === arr.length - 1 || arr.length <= 2}
-                                    onTask={e.direction === 'received' && activeDeal ? (due) => createEmailTask(e, due) : undefined}
-                                    onReply={gmailConnected && activeDeal?.client_email ? () => startDealReply(e, threadEmails, false) : undefined}
-                                    onReplyAll={gmailConnected && activeDeal?.client_email && hasReplyAll(e, threadEmails, activeDeal.client_email) ? () => startDealReply(e, threadEmails, true) : undefined} />
-                                ))}
+                                {foldCopies(sortedEmails(threadEmails)).map((copies, idx, arr) => {
+                                  // Reply / task act on the deal contact's own copy when there is one.
+                                  const e = copies.find(c => bareEmail(c.to_email).toLowerCase() === (activeDeal?.client_email ?? '').toLowerCase()) ?? copies[0];
+                                  const props = { isMobile, resolve: resolverFor(threadEmails), dealId: activeDeal?.id, onNote: showToast, striped: idx % 2 === 0, last: idx === arr.length - 1,
+                                    defaultOpen: idx === arr.length - 1 || arr.length <= 2,
+                                    onTask: e.direction === 'received' && activeDeal ? (due: string) => createEmailTask(e, due) : undefined,
+                                    onReply: gmailConnected && activeDeal?.client_email ? () => startDealReply(e, threadEmails, false) : undefined,
+                                    onReplyAll: gmailConnected && activeDeal?.client_email && hasReplyAll(e, threadEmails, activeDeal.client_email) ? () => startDealReply(e, threadEmails, true) : undefined };
+                                  return copies.length > 1 ? <CopiesMessage key={copies[0].id} copies={copies} lead={e} {...props} /> : <ThreadMessage key={e.id} e={e} {...props} />;
+                                })}
 
                                 {/* Reply / Reply all at the bottom of the expanded thread (same Gmail thread, one shared email) */}
                                 {gmailConnected && activeDeal?.client_email && (() => {
@@ -14919,11 +14951,13 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                               {/* Expanded messages */}
                               {isExpanded && (
                                 <div style={{ borderTop: '1px solid var(--k-f0f0f0)' }}>
-                                  {sortedEmails(threadEmails).map((e, idx, arr) => (
-                                    <ThreadMessage key={e.id} e={e} isMobile={isMobile} resolve={resolverFor(threadEmails)} striped={idx % 2 === 0} last={idx === arr.length - 1} defaultOpen={idx === arr.length - 1 || arr.length <= 2}
-                                      onReply={() => startContactReply(e, threadEmails, false, threadKey, c)}
-                                    onReplyAll={hasReplyAll(e, threadEmails, c.email) ? () => startContactReply(e, threadEmails, true, threadKey, c) : undefined} />
-                                  ))}
+                                  {foldCopies(sortedEmails(threadEmails)).map((copies, idx, arr) => {
+                                    const e = copies.find(x => bareEmail(x.to_email).toLowerCase() === (c.email ?? '').toLowerCase()) ?? copies[0];
+                                    const props = { isMobile, resolve: resolverFor(threadEmails), striped: idx % 2 === 0, last: idx === arr.length - 1, defaultOpen: idx === arr.length - 1 || arr.length <= 2,
+                                      onReply: () => startContactReply(e, threadEmails, false, threadKey, c),
+                                      onReplyAll: hasReplyAll(e, threadEmails, c.email) ? () => startContactReply(e, threadEmails, true, threadKey, c) : undefined };
+                                    return copies.length > 1 ? <CopiesMessage key={copies[0].id} copies={copies} lead={e} {...props} /> : <ThreadMessage key={e.id} e={e} {...props} />;
+                                  })}
                                   {/* Inline reply compose */}
                                   {replyingToThreadKey === threadKey ? (
                                     <div style={{ borderTop: '2px solid #c9922c', padding: 10, background: 'var(--k-f9fafb)' }}>

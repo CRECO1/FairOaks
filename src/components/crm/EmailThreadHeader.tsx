@@ -27,6 +27,8 @@ export interface ThreadHeaderProps {
   hasAttachments: boolean;
   /** Sent-email tracking: opens so far (0 = tracked and unopened, null = not tracked). */
   opens: number | null;
+  /** Set when copies were sent separately: how many of the people have opened. Replaces the open-count chip. */
+  openedOf?: { opened: number; total: number };
   pin?: { pinned: boolean; toggle: () => void };
 }
 
@@ -50,7 +52,7 @@ export default function EmailThreadHeader(p: ThreadHeaderProps) {
           <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{p.label}</span>
           {p.count > 1 && <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }}>{p.count}</span>}
           {p.people >= 3 && <span title="People on this conversation" style={{ ...pill, background: 'var(--k-eef2ff)', color: 'var(--k-3730a3)', flexShrink: 0 }}>👥 {p.people}</span>}
-          {p.opens !== null && (p.opens > 0
+          {p.openedOf ? <span style={{ ...pill, background: p.openedOf.opened ? 'var(--k-d1fae5)' : 'var(--k-f3f4f6)', color: p.openedOf.opened ? 'var(--k-065f46)' : 'var(--k-9ca3af)', flexShrink: 0 }}>👁 {p.openedOf.opened} of {p.openedOf.total} opened</span> : p.opens !== null && (p.opens > 0
             ? <span style={{ ...pill, background: 'var(--k-d1fae5)', color: 'var(--k-065f46)', flexShrink: 0 }}>👁 Opened{p.opens > 1 ? ` ${p.opens}×` : ''}</span>
             : <span style={{ ...pill, background: 'var(--k-f3f4f6)', color: 'var(--k-9ca3af)', fontWeight: 500, flexShrink: 0 }}>Not opened</span>)}
         </div>
