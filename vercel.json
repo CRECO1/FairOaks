@@ -4,6 +4,10 @@
   ],
   "crons": [
     {
+      "path": "/api/cron/campaign-call-digest",
+      "schedule": "0 14 * * 1-5"
+    },
+    {
       "path": "/api/cron/campaigns",
       "schedule": "*/15 * * * *"
     },
