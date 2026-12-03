@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, isAdminRole, isSuperAdminRole, unauthorized, forbidden, notFound, dbError } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, heldClientIds, isAdminRole, isSuperAdminRole, unauthorized, forbidden, notFound, dbError } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { chicagoLocalToUTC } from '@/lib/chicago-time';
 
@@ -49,7 +49,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     rows.push(...(data ?? []));
     if (!data || data.length < 1000) break;
   }
-  return NextResponse.json({ enrollments: rows });
+  const held = await heldClientIds(ctx);   // new leads on hold are the broker's alone
+  return NextResponse.json({ enrollments: (rows as { client_id: string }[]).filter(r => !held.has(r.client_id)) });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

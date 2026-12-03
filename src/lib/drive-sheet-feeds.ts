@@ -7,7 +7,7 @@ import { buildBrianEmails, buildBrianSummary, buildRobertEmails, buildRobertSumm
 // Live CRM feeds for My Drive spreadsheets. Contacts are read AS THE CALLER (RLS decides which people they may see); the call and
 // email history tables are service-only, so they are read with the service role but only for those same contacts.
 
-export const FEEDS = {
+const BUILDERS = {
   elkhorn_tenants: { name: 'Emailed Tenants', build: buildTenants },
   elkhorn_calls: { name: 'Call Log', build: buildCalls },
   french_pl_tenants: { name: 'Emailed Businesses', build: buildFrenchTenants },
@@ -19,7 +19,21 @@ export const FEEDS = {
   robert_card_notes: { name: 'Card notes', build: buildRobertCardNotes },
   robert_activity: { name: 'Activity log', build: buildRobertActivity },
 } as const;
-export type FeedKey = keyof typeof FEEDS;
+export type FeedKey = keyof typeof BUILDERS;
+
+// New leads on hold never go INTO a sheet, whoever refreshes it (the broker's refresh would otherwise save them where the team reads).
+// Rows are dropped after building so the other rows keep their keys; applyFeed keeps anything a tab already holds.
+function withoutHeld(build: (dc: DriveContext) => Promise<FeedData>) {
+  return async (dc: DriveContext): Promise<FeedData> => {
+    const { data, error } = await dc.admin.from('crm_clients').select('id').eq('lead_hold', true).limit(1000);
+    if (error) throw new Error('Could not check which leads are on hold.');
+    const heldIds = (data ?? []).map(r => r.id as string);
+    const held = new Set(heldIds);
+    const feed = await build(dc);
+    return { ...feed, heldIds, rows: feed.rows.filter(r => !r.key.split('|').some(p => held.has(p))) };
+  };
+}
+export const FEEDS = Object.fromEntries(Object.entries(BUILDERS).map(([k, f]) => [k, { name: f.name, build: withoutHeld(f.build) }])) as Record<FeedKey, { name: string; build: (dc: DriveContext) => Promise<FeedData> }>;
 // Outreach feeds hold one person's sent mail, replies, calls and send-later queue, read with the service key — so only that person or the
 // account owner may build them. NOT every admin: Brian is an admin, and each person's tracker is private to them (his own sheet is shared with
 // him alone and he cannot open Robert's), so "admin" must not let him rebuild Robert's data in a sheet of his own. Everything else
@@ -37,7 +51,7 @@ export async function feedsAllowed(keys: FeedKey[], dc: DriveContext): Promise<b
   }
   return true;
 }
-export const isFeed = (k: unknown): k is FeedKey => typeof k === 'string' && k in FEEDS;
+export const isFeed = (k: unknown): k is FeedKey => typeof k === 'string' && k in BUILDERS;
 
 const CALLER_EMAIL = 'brian@crecotx.com';                 // whose calls the Elkhorn sheet tracks
 const day = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }) : '';

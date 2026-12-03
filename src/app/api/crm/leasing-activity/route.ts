@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized, notFound, isAdminRole } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, notFound, isAdminRole, heldClientIds } from '@/lib/crm-auth';
 import { assertCanSeeRentRoll } from '@/lib/listing-files-access';
 import { adminClient } from '@/lib/supabase-admin';
 import { buildLeasingActivity, type TenantRow } from '@/lib/leasing-activity';
@@ -43,7 +43,9 @@ export async function GET(req: NextRequest) {
     .catch(e => { console.error('[leasing-activity] lead sync', e); return null; });
   const { db, listing, sections, agent } = await load(listingId);
   if (!listing) return notFound('Listing not found');
-  const marketing = await listingProspects(db, listingId);
+  const everyone = await listingProspects(db, listingId);
+  const held = await heldClientIds(ctx);   // new leads on hold are the broker's alone
+  const marketing = { ...everyone, prospects: everyone.prospects.filter(p => !held.has(p.client_id)) };
   const calls = await callsForProspects(db, marketing.prospects.map(p => p.client_id));
   const header = { property: listing.name as string, fund: (listing.report_fund as string | null) ?? '', agent };
   // How the property's web pages did — a third line beside email and calls. Never blocks the report.

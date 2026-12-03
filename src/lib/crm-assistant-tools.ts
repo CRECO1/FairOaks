@@ -158,7 +158,7 @@ async function loadEmailAttachments(db: SupabaseClient, ctx: AgentCtx, refs: unk
 }
 
 /** An existing contact in this workspace that a create_contact would duplicate: same email, or same full name + phone. */
-async function findDuplicateContact(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<{ id: string; label: string; email: string | null; why: string } | null> {
+async function matchDuplicateContact(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<{ id: string; label: string; email: string | null; why: string } | null> {
   const unit = ctx.businessUnit ?? 'commercial';
   const email = String(input.email ?? '').trim().toLowerCase();
   if (email) {
@@ -181,6 +181,13 @@ async function findDuplicateContact(db: SupabaseClient, ctx: AgentCtx, input: Re
     if (c) return { id: c.id, label: c.business_name || biz, email: c.email, why: 'the same business name' };
   }
   return null;
+}
+
+/** The duplicate check, without naming a contact still on new-lead hold to anyone but the broker. */
+async function findDuplicateContact(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>) {
+  const dup = await matchDuplicateContact(db, ctx, input);
+  if (!dup || !(await heldClientIds(db, ctx)).includes(dup.id)) return dup;
+  return { id: '', label: 'This contact', email: null, why: dup.why };
 }
 
 /**
@@ -249,6 +256,7 @@ async function loadDealForWrite(db: SupabaseClient, ctx: AgentCtx, dealId: strin
   const { data: d } = await db.from('crm_deals').select('*').eq('id', dealId).maybeSingle();
   if (!d) return JSON.stringify({ error: 'Deal not found' });
   if (ctx.businessUnit && d.business_unit !== ctx.businessUnit) return JSON.stringify({ error: 'That deal is in a different workspace' });
+  if (d.client_id && (await heldClientIds(db, ctx)).includes(d.client_id as string)) return JSON.stringify({ error: 'Deal not found' });
   if (d.is_restricted && ctx.role !== 'super_admin' && d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return JSON.stringify({ error: 'Deal not found' });
   if (ctx.role === 'agent' && d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return JSON.stringify({ error: "That deal isn't assigned to you" });
   return d;
@@ -325,6 +333,7 @@ async function outOfWorkspace(db: SupabaseClient, ctx: AgentCtx, table: string, 
   if (table === 'crm_deals') {
     // Restricted ("private") deals belong to their owner/assigned agents and the super_admin; agents see only deals they are on.
     if (ctx.role !== 'super_admin' && data.is_restricted && !onIt(data)) return nf();
+    if ((await hiddenDeals(db, ctx)).includes(id)) return nf();
     if (ctx.role === 'agent' && !onIt(data)) return JSON.stringify({ error: `That ${label.toLowerCase()} isn't assigned to you` });
   }
   if (table === 'crm_form_submissions') {
@@ -376,7 +385,12 @@ function trigramSim(a: string, b: string): number {
 async function hiddenDeals(db: SupabaseClient, ctx: { userId: string; role?: string | null }): Promise<string[]> {
   if (ctx.role === 'super_admin') return [];
   const { data } = await db.from('crm_deals').select('id, agent_id, assigned_agent_ids').eq('is_restricted', true);
-  return (data ?? []).filter(d => d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)).map(d => d.id as string);
+  const hidden = (data ?? []).filter(d => d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)).map(d => d.id as string);
+  // …and every deal on a contact still on new-lead hold, whoever is named on it.
+  const held = await heldClientIds(db, ctx);
+  if (!held.length) return hidden;
+  const { data: onHeld } = await db.from('crm_deals').select('id').in('client_id', held).limit(5000);
+  return Array.from(new Set([...hidden, ...(onHeld ?? []).map(d => d.id as string)]));
 }
 const notHidden = <Q extends { or: (f: string) => Q }>(q: Q, hidden: string[]): Q => hidden.length ? q.or(`deal_id.is.null,deal_id.not.in.(${hidden.join(',')})`) : q;
 
@@ -1206,7 +1220,9 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         // Ids alone are opaque: name the tagged contacts so "who's on this deal?" is answerable.
         const tagIds = ((d.tagged_contact_ids as string[] | null) ?? []);
         const ids = [...new Set([...(d.client_id ? [d.client_id as string] : []), ...tagIds])];
-        const { data: tagRows } = ids.length ? await db.from('crm_clients').select('id, first_name, last_name, business_name, type, email, phone, cell_phone').in('id', ids) : { data: [] as any[] };
+        const { data: tagAll } = ids.length ? await db.from('crm_clients').select('id, first_name, last_name, business_name, type, email, phone, cell_phone').in('id', ids) : { data: [] as any[] };
+        const heldTags = await heldClientIds(db, ctx);
+        const tagRows = (tagAll ?? []).filter(c => !heldTags.includes(c.id as string));
         // A contact's type hints at which side of a document they sign for (the agent still confirms it).
         const ROLE_HINT: Record<string, string> = { Tenant: 'client', Buyer: 'buyer', Seller: 'seller', 'Landlord/Investor': 'landlord', Broker: 'agent', Agent: 'agent' };
         const card = (c: any) => ({ id: c.id, name: contactLabel(c), type: c.type, role_hint: ROLE_HINT[c.type as string] ?? null, email: c.email || null, phone: c.cell_phone || c.phone || null });

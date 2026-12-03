@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, isAdminRole, unauthorized, notFound, dbError } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, heldClientIds, isAdminRole, unauthorized, notFound, dbError } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,7 +18,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     .order('started_at', { ascending: false });
 
   if (error) return dbError('api/action-plans/[id]/enrollments', error);
-  return NextResponse.json({ enrollments: data ?? [] });
+  const held = await heldClientIds(ctx);
+  return NextResponse.json({ enrollments: (data ?? []).filter(r => !held.has(r.client_id as string)) });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

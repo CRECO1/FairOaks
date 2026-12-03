@@ -13,6 +13,7 @@
  * complete without anyone having to send from the CRM. Mail sent from the CRM is already logged and is skipped
  * (same Gmail id). A message to more than 10 people, or to nobody who is a contact, is never filed.
  */
+import { heldLeadOwner } from '@/lib/lead-hold';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { extractEmailText, extractEmailHtml } from '@/lib/gmail-body';
@@ -335,8 +336,10 @@ export async function GET(req: NextRequest) {
         const contactName = `${contact.first_name ?? ''} ${contact.last_name ?? ''}`.trim() || sender;
         const fromName = hdr(msg, 'From').replace(/<.*$/, '').replace(/"/g, '').trim() || sender;
         const name = viaThread ? `${fromName} (on ${contactName}'s thread)` : contactName;
-        const recipients = new Set<string>([conn.user_id]);
-        if (contact.agent_id) recipients.add(contact.agent_id);
+        // A lead still on hold is announced to its holder (the broker) only, whichever inbox it landed in.
+        const holder = await heldLeadOwner(db, contact.id as string);
+        const recipients = new Set<string>(holder ? [holder] : [conn.user_id]);
+        if (!holder && contact.agent_id) recipients.add(contact.agent_id);
         await db.from('crm_notifications').insert([...recipients].map(rid => ({
           recipient_id: rid, sender_id: null, type: 'email_reply',
           message: `✉ ${name} replied: ${subject.slice(0, 90)}`, entity_type: 'contact', entity_id: contact.id,

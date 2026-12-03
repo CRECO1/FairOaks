@@ -537,6 +537,8 @@ export interface FeedData {
   extraHeaders?: string[];
   /** How many feed columns an existing tab made before this version added more — so the team's columns shift right with them. */
   prevCols?: number;
+  /** Contacts on new-lead hold: the feed adds no rows for them; rows a tab already holds for them are left as they are. */
+  heldIds?: string[];
   /** A re-arranged layout: when a tab was last laid out differently, its frozen columns are reset once to `freezeCols`. */
   layout?: number;
   freezeCols?: number;
@@ -571,6 +573,17 @@ export function applyFeed(tab: Y.Map<unknown>, data: FeedData) {
       rowsIn = [...placed, ...rest].map((r, i) => (numCol >= 0 ? { ...r, cells: r.cells.map((v, c) => (c === numCol ? String(i + 1) : v)) } : r));
     }
   } catch { /* keep the feed's order */ }
+  if (data.heldIds?.length) {
+    const held = new Set(data.heldIds);
+    const have = new Set(rowsIn.map(r => r.key));
+    const saved: Array<[number, string]> = [];
+    keys.forEach((r, key) => { if (!have.has(key) && key.split('|').some(p => held.has(p))) saved.push([r, key]); });
+    rowsIn = [...rowsIn];
+    for (const [r, key] of saved.sort((a, b) => a[0] - b[0])) {
+      const old = hdr.map((_h, c) => (c < oldN ? cells.get(cellKey(r, c)) ?? '' : ''));
+      rowsIn.splice(Math.min(r - 1, rowsIn.length), 0, { key, cells: old });
+    }
+  }
   const keep = new Map<string, Map<number, string>>();
   let maxC = oldN - 1;
   cells.forEach((_v, k) => { const [, c] = parseKey(k); if (c >= oldN) maxC = Math.max(maxC, c); });

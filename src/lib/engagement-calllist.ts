@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { isAdminRole } from '@/lib/crm-auth';
+import { heldClientIds, isAdminRole } from '@/lib/crm-auth';
 import { computeEngagement, fetchAll, tenantNoticeIds } from '@/lib/campaign-engagement';
 import { gmailReplies } from '@/lib/campaign-replies';
 
@@ -61,7 +61,9 @@ export async function computeCallList(
     for (const c of data ?? []) contacts.set(c.id, c);
   }
   const names = new Map(inScope.map(c => [c.id, c.name as string]));
+  const held = await heldClientIds(ctx);   // new leads on hold are the broker's alone
   const list = [...people.values()]
+    .filter(p => !held.has(p.client_id))
     .map(p => ({ ...p, contact: contacts.get(p.client_id) ?? null, campaigns: p.campaign_ids.map(id => ({ id, name: names.get(id) ?? 'Campaign' })) }))
     .filter(p => p.contact)
     .sort((a, b) =>
