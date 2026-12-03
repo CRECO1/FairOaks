@@ -496,6 +496,7 @@ export async function resolveRecord(input: Record<string, any>, ctx: AgentCtx): 
     const { data: c } = await db.from('crm_clients').select('id, first_name, last_name, business_name, business_unit').eq('id', id).maybeSingle();
     if (!c) return { error: 'Contact not found' };
     if (ctx.businessUnit && c.business_unit !== ctx.businessUnit) return { error: 'That contact is in a different workspace' };
+    if ((await heldClientIds(db, ctx)).includes(c.id as string)) return { error: 'Contact not found' };
     return { action: { kind: 'contact', id, label: `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || c.business_name || 'Contact' } };
   }
   return { error: 'kind must be "deal" or "contact"' };
@@ -1884,6 +1885,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
 
       // ── Layer 3: comms & scheduling ────────────────────────────────────────
       case 'send_email': {
+        { const bad = await outOfWorkspace(db, ctx, 'crm_clients', String(input.contact_id), 'Contact'); if (bad) return bad; }
         const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, email, business_unit').eq('id', input.contact_id).single();
         if (!c) return j({ error: 'Contact not found' });
         if (!c.email) return j({ error: 'That contact has no email address on file.' });
@@ -1919,7 +1921,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
       }
       case 'find_tenant_matches': {
         const { row } = await loadTenant(db, String(input.contact_id ?? ''));
-        if (!row || !canSee(crmCtx(ctx), row)) return j({ error: 'Contact not found' });
+        if (!row || !canSee(crmCtx(ctx), row) || (await lockedClientIds(crmCtx(ctx))).has(row.id)) return j({ error: 'Contact not found' });
         const need = criteriaFromRow(row);
         if (!needHasCriteria(need)) return j({ error: 'That contact has no saved search yet.', hint: 'Ask the agent what they need — property type, size, area, budget, timing — then save it with save_tenant_needs.' });
         const [props, st] = await Promise.all([loadCandidates(db, row.business_unit), loadMatchState(db, [row.id])]);
@@ -1936,7 +1938,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
       case 'save_tenant_needs': {
         const cc = crmCtx(ctx);
         const { row, setupMissing } = await loadTenant(db, String(input.contact_id ?? ''));
-        if (!row || !canSee(cc, row)) return j({ error: 'Contact not found' });
+        if (!row || !canSee(cc, row) || (await lockedClientIds(crmCtx(ctx))).has(row.id)) return j({ error: 'Contact not found' });
         if (!canAct(cc, row)) return j({ error: "That contact isn't assigned to you" });
         const has = (k: string) => input[k] !== undefined;
         const patch: Record<string, any> = {};
@@ -1965,7 +1967,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         const audience = input.audience === 'tenant' ? 'client' : input.audience === 'agent' ? 'agent' : null;
         if (!audience) return j({ error: "audience must be 'agent' (a copy to the agent's own inbox) or 'tenant'" });
         const { row, setupMissing } = await loadTenant(db, String(input.contact_id ?? ''));
-        if (!row || !canSee(cc, row)) return j({ error: 'Contact not found' });
+        if (!row || !canSee(cc, row) || (await lockedClientIds(crmCtx(ctx))).has(row.id)) return j({ error: 'Contact not found' });
         if (setupMissing) return j({ error: 'Emailing matches needs a one-time database update that has not been applied yet — an admin has to run it.' });
         if (audience === 'client' && !canAct(cc, row)) return j({ error: "That contact isn't assigned to you" });
         const ids = (Array.isArray(input.property_ids) ? input.property_ids : []).map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 20);
@@ -1978,6 +1980,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
       }
       case 'schedule_event': {
         let clientName: string | undefined;
+        if (input.contact_id) { const bad = await outOfWorkspace(db, ctx, 'crm_clients', String(input.contact_id), 'Contact'); if (bad) return bad; }
         if (input.contact_id) {
           const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name').eq('id', input.contact_id).single();
           if (c) clientName = `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || c.business_name || undefined;
@@ -2320,7 +2323,7 @@ export async function precheckWrite(name: string, input: Record<string, any>, ct
   if (name === 'save_tenant_needs' || name === 'email_tenant_matches') {
     // Fail before the confirmation card, not after the agent has clicked it.
     const { row } = await loadTenant(admin(), String(input.contact_id ?? ''));
-    if (!row || !canSee(crmCtx(ctx), row)) return j({ error: 'Contact not found' });
+    if (!row || !canSee(crmCtx(ctx), row) || (await lockedClientIds(crmCtx(ctx))).has(row.id)) return j({ error: 'Contact not found' });
     if ((name === 'save_tenant_needs' || input.audience === 'tenant') && !canAct(crmCtx(ctx), row)) return j({ error: "That contact isn't assigned to you" });
     if (name === 'email_tenant_matches' && input.audience === 'tenant' && !row.email) return j({ error: 'That contact has no email address on file.' });
   }
@@ -2380,7 +2383,7 @@ async function describeWriteRichBase(name: string, input: Record<string, any>, c
     try {
       const db = admin();
       const { row } = await loadTenant(db, String(input.contact_id ?? ''));
-      if (row && canSee(crmCtx(ctx), row)) {
+      if (row && canSee(crmCtx(ctx), row) && !(await lockedClientIds(crmCtx(ctx))).has(row.id)) {
         const audience = input.audience === 'tenant' ? 'client' : 'agent';
         const ids = (Array.isArray(input.property_ids) ? input.property_ids : []).map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 20);
         const c = await composeMatchEmail(db, row, { brokerId: ctx.userId, audience, propertyIds: ids.length ? ids : undefined, note: typeof input.note === 'string' ? input.note.slice(0, 2000) : undefined });
@@ -2395,7 +2398,7 @@ async function describeWriteRichBase(name: string, input: Record<string, any>, c
     try {
       const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
       const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, email, business_unit').eq('id', input.contact_id).maybeSingle();
-      if (c && (!ctx.businessUnit || c.business_unit === ctx.businessUnit)) {
+      if (c && (!ctx.businessUnit || c.business_unit === ctx.businessUnit) && !(await heldClientIds(db, ctx)).includes(String(input.contact_id))) {
         const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || c.business_name || 'contact';
         const body = String(input.body ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         const ccLine = Array.isArray(input.cc) && input.cc.length ? `\nCc: ${input.cc.join(', ')}` : '';

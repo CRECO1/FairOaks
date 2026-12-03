@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { mirrorNotesForContact } from '@/lib/call-note-mirror';
 import { randomUUID } from 'crypto';
-import { getCrmContext, isAdminRole, unauthorized, notFound, dbError } from '@/lib/crm-auth';
+import { getCrmContext, isAdminRole, unauthorized, notFound, dbError, heldClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { canAccessLinked } from '@/lib/crm-linked-access';
 import { escapeLike } from '@/lib/like-escape';
@@ -78,6 +78,8 @@ export async function POST(req: NextRequest) {
     }
   }
   if (!contact) return NextResponse.json({ error: 'Could not save the contact' }, { status: 500 });
+  // A held or private contact is not this person's to link or read.
+  if (!created && (await heldClientIds(ctx)).has(contact.id)) return notFound('Contact not found');
 
   // Link this call and every other unlinked call from the same number.
   const tail = last10(callNumber);

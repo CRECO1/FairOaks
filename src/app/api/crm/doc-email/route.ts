@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, heldClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { escapeLike } from '@/lib/like-escape';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
@@ -40,6 +40,7 @@ async function load(id: string, ctx: Ctx): Promise<Loaded | null> {
   }
   const clientId = (sub.client_id as string | null) ?? deal?.client_id ?? null;
   let clientRow: Loaded['clientRow'] = null;
+  if (clientId && (await heldClientIds(ctx)).has(clientId)) return null;
   if (clientId) {
     const { data } = await db.from('crm_clients').select('id, first_name, last_name, email').eq('id', clientId).maybeSingle();
     clientRow = (data as Loaded['clientRow']) ?? null;

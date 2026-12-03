@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound, isAdminRole, hiddenDealIds, excludeHiddenDeals } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, isAdminRole, hiddenDealIds, excludeHiddenDeals, heldClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { chicagoToday } from '@/lib/chicago-time';
 import { listingTagIdsForText } from '@/lib/listing-tags-server';
@@ -15,7 +15,7 @@ interface MeetingRow {
 
 // Attach resolved attendee contacts (id → name) to each meeting, scoped to the caller's
 // workspace so cross-unit contact names never leak.
-async function withAttendees(rows: MeetingRow[], ctx: { role: string | null; businessUnit: string | null }) {
+async function withAttendees(rows: MeetingRow[], ctx: { userId: string; role: string | null; businessUnit: string | null }) {
   const ids = Array.from(new Set(rows.flatMap(r => r.attendee_ids || [])));
   const nameById = new Map<string, { id: string; name: string }>();
   if (ids.length) {
@@ -23,7 +23,8 @@ async function withAttendees(rows: MeetingRow[], ctx: { role: string | null; bus
     let q = supabase.from('crm_clients').select('id, first_name, last_name, business_name, type').in('id', ids);
     if (!isAdminRole(ctx.role)) q = q.eq('business_unit', ctx.businessUnit);
     const { data } = await q;
-    for (const c of data ?? []) {
+    const held = await heldClientIds(ctx);
+    for (const c of (data ?? []).filter(x => !held.has(x.id as string))) {
       const nm = (c.business_name || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || 'Contact');
       nameById.set(c.id, { id: c.id, name: nm });
     }

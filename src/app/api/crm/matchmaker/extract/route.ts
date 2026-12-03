@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { getCrmContext, unauthorized } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, lockedClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { canAct, loadTenant, tenantNames } from '@/lib/matchmaker/server';
 import { buildExtractInput, EXTRACT_SYSTEM, EXTRACT_TOOL, heuristicExtract, NOTHING_FOUND, sanitizeExtraction, type ExtractedSearch } from '@/lib/matchmaker/extract';
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
   if (!typed) {
     const db = adminClient();
     const { row } = await loadTenant(db, clientId);
-    if (!row || !canAct(ctx, row)) return NextResponse.json({ error: 'Contact not found' }, { status: 404 });
+    if (!row || !canAct(ctx, row) || (await lockedClientIds(ctx)).has(row.id)) return NextResponse.json({ error: 'Contact not found' }, { status: 404 });
     who = `${tenantNames(row).name} (${row.type ?? 'contact'})`;
     const [n, a] = await Promise.all([
       db.from('crm_clients').select('notes').eq('id', clientId).maybeSingle(),

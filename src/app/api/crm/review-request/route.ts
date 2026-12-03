@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
-import { getCrmContext, isAdminRole, unauthorized } from '@/lib/crm-auth';
+import { getCrmContext, isAdminRole, unauthorized, heldClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 
 const GOOGLE_REVIEW_URL = process.env.GOOGLE_REVIEW_URL ?? '';
@@ -23,6 +23,8 @@ export async function POST(req: NextRequest) {
 
   const { clientId } = await req.json().catch(() => ({}));
   if (!clientId || typeof clientId !== 'string') return NextResponse.json({ error: 'clientId required' }, { status: 400 });
+
+  if ((await heldClientIds(ctx)).has(clientId)) return NextResponse.json({ error: 'Client not found' }, { status: 404 });
 
   const supabase = adminClient();
 

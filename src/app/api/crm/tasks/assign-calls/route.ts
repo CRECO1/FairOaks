@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { notifyAssignment, senderName } from '@/lib/notify';
-import { getCrmContext, isAdminRole, unauthorized, forbidden, dbError } from '@/lib/crm-auth';
+import { getCrmContext, isAdminRole, unauthorized, forbidden, dbError, heldClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { chicagoToday } from '@/lib/chicago-time';
 
@@ -39,6 +39,7 @@ export async function POST(req: NextRequest) {
     const { data } = await db.from('crm_clients').select('id').in('id', ids.slice(i, i + 150)).eq('business_unit', unit);
     for (const c of data ?? []) valid.add(c.id as string);
   }
+  for (const id of await heldClientIds(ctx)) valid.delete(id);
   // Already in that agent's queue.
   const existing = new Set<string>();
   const existingId = new Map<string, string>();
