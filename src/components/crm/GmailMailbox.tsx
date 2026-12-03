@@ -498,7 +498,7 @@ export default function GmailMailbox(p: Props) {
   const dayHeaders = useMemo(() => {
     const m = new Map<string, boolean>();
     let prev = '';
-    for (const t of visible) { const g = sentGroup.get(t.id); if (g && g.lead.id !== t.id) continue; const l = groupLabel(g ? g.sends[0].at : t.date); m.set(t.id, l !== prev); prev = l; }
+    for (const t of visible) { const g = sentGroup.get(t.id); if (g && g.lead.id !== t.id) continue; const l = groupLabel(g ? g.sends[0].at : t.shownAt ?? t.date); m.set(t.id, l !== prev); prev = l; }
     return m;
   }, [visible, sentGroup]);
 
@@ -863,7 +863,7 @@ export default function GmailMailbox(p: Props) {
             ) : null;
             const gi = sentGroup.get(t.id);
             if (gi && gi.lead.id !== t.id) return null;   // another copy of an email already drawn as one group row
-            const label = groupLabel(gi ? gi.sends[0].at : t.date);
+            const label = groupLabel(gi ? gi.sends[0].at : t.shownAt ?? t.date);
             const showHeader = dayHeaders.get(t.id) === true;
             const firstRow = dayHeaders.keys().next().value === t.id;
             const dayHdr = showHeader ? <div style={p.isMobile ? { padding: '14px 6px 8px', fontSize: 12, fontWeight: 700, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--k-9ca3af)' } : { padding: '7px 14px', fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', background: 'var(--k-fafafa)', borderTop: i ? '1px solid var(--k-f0f0f0)' : 'none', borderBottom: '1px solid var(--k-f0f0f0)' }}>{label}</div> : null;
@@ -932,7 +932,7 @@ export default function GmailMailbox(p: Props) {
                         {t.starred && <span aria-label="Starred" style={{ display: 'inline-block', marginLeft: 6, verticalAlign: 'middle', color: '#c9922c' }}><Ic n="star" size={13} fill /></span>}
                       </span>
                       {statusPills}
-                      <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(t.date)}>{t.files && <span aria-label="Has attachments" title="Has attachments" style={{ marginRight: 5 }}>📎</span>}{when(t.date)}</span>
+                      <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(t.shownAt ?? t.date)}>{t.files && <span aria-label="Has attachments" title="Has attachments" style={{ marginRight: 5 }}>📎</span>}{when(t.shownAt ?? t.date)}</span>
                     </div>
                     {compact ? (
                       <div style={{ fontSize: 13.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--k-4b5563)' }}>

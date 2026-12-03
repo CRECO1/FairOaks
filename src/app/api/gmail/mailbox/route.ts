@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
   const accounts = boxes.map(b => b.email).filter(Boolean);
 
   if (sp.get('counts')) {
-    const c = await unreadCounts(box.accessToken).catch(() => ({ inbox: 0, primary: null }));
+    const c = await unreadCounts(box.accessToken, box.email).catch(() => ({ inbox: 0, primary: null }));
     return NextResponse.json({ connected: true, accounts, account: box.email, unreadInbox: c.inbox, unreadPrimary: c.primary });
   }
 

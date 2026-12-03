@@ -8,7 +8,7 @@ import { collectAttachmentParts } from '@/lib/email-attachments';
 
 const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
-export type ThreadSummary = { id: string; subject: string; snippet: string; from: string; to: string; date: number; unread: boolean; count: number; files: boolean; starred: boolean; lastMine: boolean; labels: string[] };
+export type ThreadSummary = { id: string; subject: string; snippet: string; from: string; to: string; date: number; unread: boolean; count: number; files: boolean; starred: boolean; lastMine: boolean; labels: string[]; shownAt?: number };
 export type LiveAttachment = { part: string; name: string; size: number; mime: string };
 export type LiveMessage = {
   id: string; from: string; to: string; cc: string; subject: string; date: number; unread: boolean;
@@ -68,6 +68,8 @@ export async function listThreads(token: string, opts: { box: 'inbox' | 'sent'; 
     const last = (opts.box === 'sent' ? [...msgs].reverse().find(m => m.labelIds?.includes('SENT')) : null) ?? msgs[msgs.length - 1];
     threads.push({
       id: t.id, subject: hdr(msgs[0], 'Subject') || '(no subject)', snippet: last.snippet ?? '',
+      // Like Gmail, an Inbox row is dated by the last message that came INTO the inbox: your own reply doesn't move its date.
+      shownAt: opts.box === 'inbox' ? Number([...msgs].reverse().find(m => m.labelIds?.includes('INBOX'))?.internalDate) || undefined : undefined,
       from: hdr(last, 'From'), to: hdr(last, 'To'), date: Number(last.internalDate) || 0,
       // The newest real message (not a draft) was sent by the user, to someone else: nobody has answered yet.
       labels: [...new Set(msgs.flatMap(m => (m.labelIds ?? []).filter(l => /^Label_\d+$/.test(l))))],
@@ -76,10 +78,32 @@ export async function listThreads(token: string, opts: { box: 'inbox' | 'sent'; 
       files: withFiles ? withFiles.has(t.id) : msgs.some(m => m.payload?.mimeType === 'multipart/mixed'),
     });
   }
+  if (opts.box === 'inbox') threads.sort((a, b) => (b.shownAt ?? b.date) - (a.shownAt ?? a.date));
   return { ok: true as const, threads, next: (list.json.nextPageToken as string | undefined) ?? null };
 }
 
-export async function unreadCounts(token: string) {
+// Mailboxes whose Gmail inbox is "Important first": there Gmail's own Inbox number counts only the important unread
+// conversations. Gmail's API doesn't say which inbox type someone uses, so they are listed here.
+const IMPORTANT_FIRST = new Set(['zack@crecotx.com']);
+
+/** Unread conversations that are both in the inbox and marked important, or null if Gmail didn't answer. */
+async function importantUnread(token: string): Promise<number | null> {
+  let n = 0, page = '';
+  for (let i = 0; i < 4; i++) {
+    const r = await g(token, `/threads?labelIds=INBOX&labelIds=IMPORTANT&labelIds=UNREAD&maxResults=500&fields=threads/id,nextPageToken${page}`);
+    if (!r.ok) return null;
+    n += ((r.json.threads ?? []) as unknown[]).length;
+    if (!r.json.nextPageToken) break;
+    page = `&pageToken=${r.json.nextPageToken}`;
+  }
+  return n;
+}
+
+export async function unreadCounts(token: string, email?: string | null) {
+  if (email && IMPORTANT_FIRST.has(email.toLowerCase())) {
+    const n = await importantUnread(token);
+    if (n !== null) return { inbox: n, primary: null };
+  }
   const [all, primary] = await Promise.all([g(token, '/labels/INBOX'), g(token, '/labels/CATEGORY_PRIMARY')]);
   return { inbox: Number(all.json.threadsUnread) || 0, primary: primary.ok ? Number(primary.json.threadsUnread) || 0 : null };
 }
