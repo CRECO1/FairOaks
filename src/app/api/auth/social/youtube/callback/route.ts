@@ -6,7 +6,7 @@ import { nonceMatches, verifyOAuthState } from '@/lib/oauth-state';
 import { encryptToken } from '@/lib/token-crypto';
 import { safeJson } from '@/lib/safe-json';
 
-const CRM_BASE = 'https://crm.vultstack.com/crm/residential';
+const CRM_BASE = 'https://www.fairoaksrealtygroup.com/crm/residential';
 const BASE_URL = process.env.NEXT_PUBLIC_BASE_URL!;
 
 export async function GET(req: NextRequest) {

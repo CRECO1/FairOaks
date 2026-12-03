@@ -6,7 +6,7 @@ import { nonceMatches, verifyOAuthState } from '@/lib/oauth-state';
 import { encryptToken } from '@/lib/token-crypto';
 import { safeJson } from '@/lib/safe-json';
 
-const CRM_RETURN = 'https://crm.vultstack.com/crm/residential#social';
+const CRM_BASE = 'https://www.fairoaksrealtygroup.com/crm/residential';
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get('code');
@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
 
   if (error || !code || !stateParam) {
     console.error('[linkedin/callback] OAuth error:', { error, code: !!code, hasState: !!stateParam });
-    return NextResponse.redirect(`${CRM_RETURN}?social=error&platform=linkedin&reason=oauth_denied`);
+    return NextResponse.redirect(`${CRM_BASE}?social=error&platform=linkedin&reason=oauth_denied#social`);
   }
 
   // Signed, expiring state (lib/oauth-state) + the logged-in session must be the user it was minted for.
@@ -23,12 +23,12 @@ export async function GET(req: NextRequest) {
   const userId = st?.uid ?? '';
   const cookieStore = await cookies();
   if (!st || !nonceMatches(st.nonce, cookieStore.get('li_oauth_nonce')?.value)) {
-    return NextResponse.redirect(`${CRM_RETURN}?social=error&platform=linkedin&reason=invalid_state`);
+    return NextResponse.redirect(`${CRM_BASE}?social=error&platform=linkedin&reason=invalid_state#social`);
   }
   cookieStore.delete('li_oauth_nonce');
   const sessionUser = await getCrmProfileUser(req);
   if (!sessionUser || sessionUser.id !== userId) {
-    return NextResponse.redirect(`${CRM_RETURN}?social=error&platform=linkedin&reason=invalid_state`);
+    return NextResponse.redirect(`${CRM_BASE}?social=error&platform=linkedin&reason=invalid_state#social`);
   }
 
   const supabase = createClient(
@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
 
   if (!profile) {
-    return NextResponse.redirect(`${CRM_RETURN}?social=error&platform=linkedin&reason=invalid_user`);
+    return NextResponse.redirect(`${CRM_BASE}?social=error&platform=linkedin&reason=invalid_user#social`);
   }
 
   // Exchange code for access token
@@ -64,7 +64,7 @@ export async function GET(req: NextRequest) {
   const tokenData = await safeJson<{ access_token?: string; expires_in?: number; refresh_token?: string }>(tokenRes, 'linkedin/callback token');
   if (!tokenData?.access_token) {
     console.error('[linkedin/callback] Token exchange failed:', tokenData);
-    return NextResponse.redirect(`${CRM_RETURN}?social=error&platform=linkedin&reason=token_exchange`);
+    return NextResponse.redirect(`${CRM_BASE}?social=error&platform=linkedin&reason=token_exchange#social`);
   }
 
   // Get LinkedIn profile info
@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
 
   if (!liProfile?.id) {
     console.error('[linkedin/callback] Failed to fetch LinkedIn profile:', liProfile);
-    return NextResponse.redirect(`${CRM_RETURN}?social=error&platform=linkedin&reason=profile_fetch`);
+    return NextResponse.redirect(`${CRM_BASE}?social=error&platform=linkedin&reason=profile_fetch#social`);
   }
 
   const accountName = `${liProfile.localizedFirstName || ''} ${liProfile.localizedLastName || ''}`.trim() || liProfile.id;
@@ -100,5 +100,5 @@ export async function GET(req: NextRequest) {
       { onConflict: 'agent_id,platform,platform_account_id' }
     );
 
-  return NextResponse.redirect(`${CRM_RETURN}?social=connected&platform=linkedin`);
+  return NextResponse.redirect(`${CRM_BASE}?social=connected&platform=linkedin#social`);
 }

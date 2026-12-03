@@ -6,7 +6,7 @@ import { encryptToken } from '@/lib/token-crypto';
 import crypto from 'crypto';
 import { safeJson } from '@/lib/safe-json';
 
-const CRM_BASE = 'https://crm.vultstack.com/crm/residential';
+const CRM_BASE = 'https://www.fairoaksrealtygroup.com/crm/residential';
 
 // No built-in fallback: with the key unset the flow fails closed (see twitter/route.ts).
 function stateKey(): string {

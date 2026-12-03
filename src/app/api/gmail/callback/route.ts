@@ -53,7 +53,7 @@ export async function GET(req: NextRequest) {
     // without any outcome needing to be threaded through the URL. CRMApp picks
     // the page up from the hash fragment.
     if (res.ok || res.reason === 'api_disabled') {
-      return NextResponse.redirect(`${CRM_URL}#lead-attribution`);
+      return NextResponse.redirect(`${CRM_URL}/commercial#lead-attribution`);
     }
 
     // A genuine failure is worth explaining where it happened rather than

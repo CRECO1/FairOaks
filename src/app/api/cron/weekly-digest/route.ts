@@ -167,7 +167,7 @@ function buildHtml(d: Digest, ga: Awaited<ReturnType<typeof fetchGaReport>> | nu
         </table>`) : ''}
 
       <tr><td style="padding:26px 28px 30px">
-        <a href="https://www.fairoaksrealtygroup.com/crm#lead-attribution"
+        <a href="https://www.fairoaksrealtygroup.com/crm/commercial#lead-attribution"
            style="display:inline-block;background:${GOLD};color:${INK};padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:700;font-size:14px">
            Open the Lead Attribution dashboard
         </a>
