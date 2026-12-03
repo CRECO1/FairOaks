@@ -489,6 +489,11 @@ export default function EmailComposer(p: EmailComposerProps) {
       ? { position: 'fixed', inset: 0, zIndex: 1250, display: 'flex', flexDirection: 'column', background: 'var(--k-fff)', overflowY: 'auto', overscrollBehavior: 'contain', paddingTop: 'env(safe-area-inset-top)', margin: 0 }
       : { marginBottom: 14, border: '1px solid var(--k-e5e7eb)', borderRadius: 12, background: 'var(--k-fff)', boxShadow: '0 4px 18px rgba(0,0,0,.07)', overflow: 'hidden', position: 'relative' };
 
+  const removeAttachment = (key: string) => {
+    if (key.startsWith('local:')) p.setAttachments(prev => prev.filter((f, i) => `local:${i}:${f.name}:${f.size}` !== key));
+    else p.crmFiles?.setItems(prev => prev.filter(x => `${x.kind}:${x.id}` !== key));
+  };
+
   return (
     <div
       onKeyDown={e => {
@@ -689,11 +694,7 @@ export default function EmailComposer(p: EmailComposerProps) {
             : { minHeight: p.isMobile ? 200 : 190, maxHeight: p.isMobile ? '45vh' : 360, overflowY: 'auto', padding: '12px 14px', fontSize: 15, fontFamily: 'Arial, sans-serif', lineHeight: 1.6, outline: 'none', color: 'var(--k-111)' }}
         />
 
-        <AttachmentCards isMobile={p.isMobile} items={previewItems}
-          onRemove={key => {
-            if (key.startsWith('local:')) p.setAttachments(prev => prev.filter((f, i) => `local:${i}:${f.name}:${f.size}` !== key));
-            else p.crmFiles?.setItems(prev => prev.filter(x => `${x.kind}:${x.id}` !== key));
-          }} />
+        {!dock && <AttachmentCards isMobile={p.isMobile} items={previewItems} onRemove={removeAttachment} />}
         {pickerOpen && p.crmFiles && (
           <CrmAttachPicker ctx={p.crmFiles.ctx} chosen={p.crmFiles.items} isMobile={p.isMobile} onClose={() => setPickerOpen(false)}
             onAdd={items => p.crmFiles!.setItems(prev => [...prev, ...items.filter(n => !prev.some(x => x.kind === n.kind && x.id === n.id))])} />
@@ -718,6 +719,20 @@ export default function EmailComposer(p: EmailComposerProps) {
           </div>
         )}
       </div>
+
+      {/* In the docked window the files sit outside the scrolling message, by name, so what is attached is always in view above Send. */}
+      {dock && previewItems.length > 0 && (
+        <div aria-label="Attached files" {...(busy ? ({ inert: '' } as Record<string, string>) : {})} style={{ flexShrink: 0, maxHeight: p.isMobile ? '18vh' : 108, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
+          {previewItems.map(f => (
+            <span key={f.key} title={f.name} style={{ ...CHIP, maxWidth: '100%' }}>
+              <span aria-hidden>📎</span>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+              <button type="button" aria-label={`Remove ${f.name}`} onClick={() => removeAttachment(f.key)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--k-6b7280)', fontSize: 15, padding: '0 2px', minWidth: 0, minHeight: 0 }}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
 
       {/* Send bar — sticks to the bottom; becomes the Undo bar for a few seconds after Send */}
       {p.setFollowUp && !busy && (
