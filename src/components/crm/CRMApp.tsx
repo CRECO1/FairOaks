@@ -1,5 +1,6 @@
 'use client';
 
+import type { GmailDraftFiles } from '@/lib/gmail-draft-files';
 import { daysBeforeDate, daysUntilBirthday, daysUntilDate, parseDateOnly } from '@/lib/date-only';
 import { parseAlertLink } from '@/lib/alert-link';
 import { useEffect, useState, useCallback, useRef, useLayoutEffect, useMemo, Fragment } from 'react';
@@ -1481,7 +1482,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     return hits.filter(h => { const k = h.s.email.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8).map(h => h.s);
   }, [clients, profiles]);
   // Open the docked Compose window (optionally pre-addressed). Needs Gmail connected, same as the card composers.
-  function openCompose(opts?: { to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; gmailDraftId?: string; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null }) {
+  function openCompose(opts?: { to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; gmailDraftId?: string; gmailFiles?: GmailDraftFiles; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null }) {
     if (!gmailConnected && !gmailChecked) { showToast('Still connecting to Gmail — try again in a second.'); return; }
     if (!gmailConnected) { showToast('Connect your Google account first (bottom of the sidebar → Connect Google Account), then you can email from here.'); return; }
     setComposeReq({ nonce: Date.now(), ...opts });
@@ -12342,9 +12343,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               onFollowUp={o => openCompose({ to: o.to, name: o.name, subject: o.subject, threadId: o.threadId ?? undefined, inReplyTo: o.inReplyTo ?? undefined, ...(o.dealId ? { dealId: o.dealId } : o.clientId ? { clientId: o.clientId } : {}) })}
               onResumeDraft={resumeDraft}
               onEditGmailDraft={g => {
-                // A draft written in Gmail, opened in the CRM composer so it is tracked and filed. The body comes across; its files do not.
-                openCompose({ to: g.to, cc: g.cc, bcc: g.bcc, subject: g.subject, body: g.html, gmailDraftId: g.id });
-                if (g.files.length) showToast(`That Gmail draft has ${g.files.length} attachment${g.files.length === 1 ? '' : 's'} (${g.files.map(f => f.name).join(', ')}) — attach ${g.files.length === 1 ? 'it' : 'them'} again here with Deal docs or Attach.`);
+                // A draft written in Gmail, opened in the CRM composer so it is tracked and filed. The body and its files come across (ComposeDock loads them).
+                openCompose({ to: g.to, cc: g.cc, bcc: g.bcc, subject: g.subject, body: g.html, gmailDraftId: g.id, gmailFiles: { messageId: g.messageId, files: g.files } });
               }}
               />
           )}

@@ -5,6 +5,7 @@ import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import DraftsSection from './DraftsSection';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
+import { loadGmailDraftFiles, hasGmailSignature, type GmailDraftFiles } from '@/lib/gmail-draft-files';
 import { listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts';
 
 // The Gmail-style Compose window: docked bottom-right on desktop, full-screen on a phone, reachable from
@@ -12,7 +13,7 @@ import { listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts
 // send route files the email under the matching CRM contact (or creates one), so it is still logged,
 // tracked and shown on that contact's card.
 
-export type ComposeRequest = { nonce: number; to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; gmailDraftId?: string; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null } | null;
+export type ComposeRequest = { nonce: number; to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; gmailDraftId?: string; gmailFiles?: GmailDraftFiles; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null } | null;
 
 export default function ComposeDock(props: {
   request: ComposeRequest;
@@ -57,6 +58,9 @@ export default function ComposeDock(props: {
   const [sending, setSending] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const lastNonce = useRef<number | null>(null);
+  // Files belonging to a Gmail draft opened here. Until they are all on this message it must not be sent: sending discards the
+  // Gmail original, which would take the only copy with it. null = nothing outstanding.
+  const [gmailBlock, setGmailBlock] = useState<string | null>(null);
 
   // Someone pressed Compose (or an Email button): open a fresh window, pre-addressed if we were told who to.
   useEffect(() => {
@@ -68,6 +72,18 @@ export default function ComposeDock(props: {
     setView(request.view ?? 'compose');
     setInstance(i => i + 1);
     setOpen(true);
+    setGmailBlock(null);
+    const gf = request.gmailFiles;
+    if (gf?.files.length) {
+      const nonce = request.nonce;
+      setGmailBlock('Still bringing over the files from your Gmail draft — try again in a moment.');
+      void loadGmailDraftFiles(gf, props.accessToken).then(r => {
+        if (lastNonce.current !== nonce) return; // another message was opened meanwhile
+        if ('error' in r) { setGmailBlock(r.error); props.notify(r.error); return; }
+        setAttachments(prev => [...r.files, ...prev]);
+        setGmailBlock(null);
+      });
+    }
     // A Forward / mailto link brings its own body (HTML). Drop it in once the editor exists — unless a saved draft already filled it.
     if (request.body) {
       const html = request.body;
@@ -126,11 +142,12 @@ export default function ComposeDock(props: {
   async function schedule(sendAtIso: string, label: string) {
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
+    if (gmailBlock) { props.notify(gmailBlock); return; }
     if (attachments.length) { props.notify('Files from your computer can’t be scheduled yet — attach from Deal docs, or send now.'); return; }
     setSending(true);
     try {
       const messageHtml = bodyRef.current?.innerHTML ?? '';
-      const sig = props.signature ?? '';
+      const sig = request?.gmailDraftId && hasGmailSignature(messageHtml) ? '' : props.signature ?? '';
       const fullBody = sig ? `${messageHtml}${gmailSignatureBlock(sig)}` : messageHtml || '&nbsp;';
       const res = await fetch('/api/crm/scheduled-emails', {
         method: 'POST',
@@ -171,10 +188,12 @@ export default function ComposeDock(props: {
     const gmailDraftId = request?.gmailDraftId;
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
+    if (gmailBlock) { props.notify(gmailBlock); return; }
     setSending(true);
     try {
       const messageHtml = bodyRef.current?.innerHTML ?? '';
-      const sig = props.signature ?? '';
+      // A Gmail draft usually arrives with its signature already in the body: don't add a second one.
+      const sig = gmailDraftId && hasGmailSignature(messageHtml) ? '' : props.signature ?? '';
       const fullBody = sig ? `${messageHtml}${gmailSignatureBlock(sig)}` : messageHtml || '&nbsp;';
       const files = await Promise.all(attachments.map(file => new Promise<{ name: string; mimeType: string; data: string }>((resolve, reject) => {
         const reader = new FileReader();

@@ -202,14 +202,15 @@ export async function hasModifyScope(token: string): Promise<boolean> {
 }
 
 // ── Drafts saved in Gmail itself (written in Gmail, by the assistant, or by another app) ──────────────────────────────
-export type GmailDraft = { id: string; messageId: string; to: string; cc: string; subject: string; snippet: string; date: number; files: Array<{ name: string; size: number }> };
+export type GmailDraft = { id: string; messageId: string; to: string; cc: string; subject: string; snippet: string; date: number; files: GmailDraftFile[] };
+export type GmailDraftFile = { name: string; size: number; part: string; mime: string };
 const decodeEntities = (t: string) => t.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 /** The real attachments (not inline pictures) in a message payload. */
-function draftFiles(part: GPart | undefined, out: Array<{ name: string; size: number }> = []): Array<{ name: string; size: number }> {
+function draftFiles(part: GPart | undefined, out: GmailDraftFile[] = []): GmailDraftFile[] {
   if (!part) return out;
   if (part.filename && part.body?.attachmentId) {
     const h = (n: string) => part.headers?.find(x => x.name.toLowerCase() === n)?.value ?? '';
-    if (!(/^inline/i.test(h('content-disposition')) && h('content-id') && /^image\//i.test(part.mimeType ?? ''))) out.push({ name: part.filename, size: part.body?.size ?? 0 });
+    if (!(/^inline/i.test(h('content-disposition')) && h('content-id') && /^image\//i.test(part.mimeType ?? ''))) out.push({ name: part.filename, size: part.body?.size ?? 0, part: part.partId ?? '', mime: part.mimeType ?? 'application/octet-stream' });
   }
   for (const p of part.parts ?? []) draftFiles(p, out);
   return out;

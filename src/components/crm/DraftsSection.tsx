@@ -43,7 +43,7 @@ const STALE_DAYS = 3;
 const kb = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 export type GmailDraftRow = { id: string; messageId: string; to: string; cc: string; subject: string; snippet: string; date: number; files: Array<{ name: string; size: number }> };
-export type GmailDraftBody = { id?: string; to: string; cc: string; bcc: string; subject: string; html: string; files: Array<{ name: string; size: number }> };
+export type GmailDraftBody = { id?: string; to: string; cc: string; bcc: string; subject: string; html: string; messageId: string; files: Array<{ name: string; size: number; part: string; mime: string }> };
 
 type Item =
   | { src: 'crm'; key: string; at: number; d: EmailDraft }
