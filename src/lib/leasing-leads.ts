@@ -65,7 +65,14 @@ export async function syncLeasingLeads(db: SupabaseClient, listingId: string, vi
   const { data: deals } = await db.from('crm_deals').select('id, client_id, stage, created_at, last_touch').eq('listing_id', listingId).eq('is_restricted', false);
   for (const d of deals ?? []) if (d.client_id) leads.push({ clientId: d.client_id, source: 'Deal', at: d.last_touch ?? d.created_at, label: `deal (${d.stage})`, dealId: d.id, stage: d.stage });
 
-  if (!leads.length) return { added: 0, advanced: 0, planned };
+  // A contact still on new-lead hold never lands here, whoever opens the report: these rows are shared with every agent.
+  // They are added on a later run, once the broker assigns or releases the lead. A failed read stops the sync.
+  const { data: held, error: heldError } = await db.from('crm_clients').select('id').eq('lead_hold', true).limit(1000);
+  if (heldError) throw new Error(`lead hold read failed: ${heldError.message}`);
+  const heldIds = new Set((held ?? []).map(r => r.id as string));
+  const open = leads.filter(l => !heldIds.has(l.clientId));
+
+  if (!open.length) return { added: 0, advanced: 0, planned };
 
   // Existing prospect rows — a contact lands on the report once.
   const existing = await fetchAll<{ id: string; contact_id: string | null; lead_ref: string | null; leasing_status: string | null }>((a, b) =>
@@ -74,7 +81,7 @@ export async function syncLeasingLeads(db: SupabaseClient, listingId: string, vi
 
   // Earliest signal per contact decides the source; a deal always wins (it carries a stage).
   const best = new Map<string, Lead>();
-  for (const l of leads.sort((a, b) => a.at.localeCompare(b.at))) {
+  for (const l of open.sort((a, b) => a.at.localeCompare(b.at))) {
     const cur = best.get(l.clientId);
     if (!cur || (l.source === 'Deal' && cur.source !== 'Deal')) best.set(l.clientId, l);
   }

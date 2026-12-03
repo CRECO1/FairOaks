@@ -1,6 +1,6 @@
 import { notifyTeammates } from '@/lib/teammate-notify';
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound, isAdminRole } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, isAdminRole, heldClientIds } from '@/lib/crm-auth';
 import { assertCanAccessListing } from '@/lib/listing-files-access';
 import { adminClient } from '@/lib/supabase-admin';
 import { guardRead, capLimit } from '@/lib/crm-read-guard';
@@ -37,8 +37,11 @@ export async function GET(req: NextRequest) {
   }
   const { data, error } = await q;
   if (error) { console.error('[api/deals] GET', error); return NextResponse.json({ error: 'Internal error' }, { status: 500 }); }
-  await guard.recordRows((data ?? []).length);
-  return NextResponse.json({ deals: data ?? [] });
+  // A deal on a contact still on new-lead hold is the broker's alone (this service-key read skips the database rule).
+  const held = await heldClientIds(ctx);
+  const deals = (data ?? []).filter(d => !d.client_id || !held.has(d.client_id as string));
+  await guard.recordRows(deals.length);
+  return NextResponse.json({ deals });
 }
 
 export async function POST(req: NextRequest) {

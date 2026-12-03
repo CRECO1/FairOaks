@@ -271,13 +271,15 @@ export async function assertOwnsResource(
   opts: { ownerColumns?: string[]; requireOwner?: boolean } = {},
 ): Promise<Record<string, unknown> | null> {
   const { ownerColumns = [], requireOwner = false } = opts;
-  const extra = table === 'crm_deals' ? ['is_restricted', 'agent_id', 'assigned_agent_ids'] : table === 'crm_clients' ? ['lead_hold'] : table === 'crm_tasks' ? ['agent_id', 'assigned_to'] : [];
+  const extra = table === 'crm_deals' ? ['is_restricted', 'agent_id', 'assigned_agent_ids', 'client_id'] : table === 'crm_clients' ? ['lead_hold'] : table === 'crm_tasks' ? ['agent_id', 'assigned_to'] : [];
   const select = Array.from(new Set(['id', 'business_unit', ...ownerColumns, ...extra])).join(', ');
   const { data } = await adminClient().from(table).select(select).eq('id', id).maybeSingle();
   const row = data as Record<string, unknown> | null;
   if (!row) return null;
   // A contact still on new-lead hold is the broker's alone.
   if (table === 'crm_clients' && row.lead_hold && ctx.role !== 'super_admin') return null;
+  // So is a deal on a held contact (mirrors lead_hold_hide on crm_deals), even for someone named on the deal.
+  if (table === 'crm_deals' && row.client_id && (await heldClientIds(ctx)).has(row.client_id as string)) return null;
   // Restricted deals: visible only to the owner, assigned agents and super_admin (mirrors crm_deal_visible()).
   if (table === 'crm_deals' && row.is_restricted && ctx.role !== 'super_admin'
     && row.agent_id !== ctx.userId && !((row.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId)) return null;
@@ -297,6 +299,7 @@ export async function assertOwnsResource(
 /**
  * Deals the caller may NOT see, so server routes (which use the service key and bypass RLS) can leave their rows out.
  *  - super_admin: none.
+ *  - everyone else: every deal on a contact still on new-lead hold, whoever is named on it.
  *  - admin: Restricted ("private") deals that are not theirs.
  *  - agent: every deal they are not on (not the owner, not in assigned_agent_ids) — Restricted or not. Zack's rule: other
  *    agents do not see a deal unless they are added to it. Mirrors the crm_deals SELECT policy.
@@ -307,9 +310,13 @@ export async function hiddenDealIds(ctx: CrmContext): Promise<string[]> {
   if (ctx.role === 'super_admin') return [];
   const q = adminClient().from('crm_deals').select('id, agent_id, assigned_agent_ids');
   const { data } = await (isAdminRole(ctx.role) ? q.eq('is_restricted', true) : q).limit(5000);
-  return (data ?? [])
+  const hidden = (data ?? [])
     .filter(d => d.agent_id !== ctx.userId && !((d.assigned_agent_ids as string[] | null) ?? []).includes(ctx.userId))
     .map(d => d.id as string);
+  const held = [...await heldClientIds(ctx)];
+  if (!held.length) return hidden;
+  const { data: heldDeals } = await adminClient().from('crm_deals').select('id').in('client_id', held).limit(5000);
+  return Array.from(new Set([...hidden, ...(heldDeals ?? []).map(d => d.id as string)]));
 }
 
 /** Adds "deal_id is null OR deal_id not in hidden" to a PostgREST query (no-op when nothing is hidden). */
