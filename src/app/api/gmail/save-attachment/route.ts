@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, hiddenMailIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { callerMailboxes } from '@/lib/gmail-mailbox';
 import { fetchAttachment } from '@/lib/gmail-live';
@@ -50,7 +50,7 @@ export async function POST(req: NextRequest) {
     const { data: m } = await db.from('crm_deal_emails').select('deal_id, client_id, attachments').eq('id', emailId).maybeSingle();
     const owned = m?.deal_id ? await assertOwnsResource('crm_deals', m.deal_id as string, ctx) : m?.client_id ? await assertOwnsResource('crm_clients', m.client_id as string, ctx) : null;
     const item = Array.isArray(m?.attachments) ? (m!.attachments as StoredAttachment[])[index] : undefined;
-    if (!m || !owned || !item?.path) return notFound('Attachment not found');
+    if (!m || !owned || !item?.path || (await hiddenMailIds(ctx.userId, [emailId])).size) return notFound('Attachment not found');
     const { data: file } = await db.storage.from(EMAIL_ATTACH_BUCKET).download(item.path);
     if (!file) return NextResponse.json({ error: 'That file could not be read' }, { status: 502 });
     bytes = Buffer.from(await file.arrayBuffer()); name = item.name;

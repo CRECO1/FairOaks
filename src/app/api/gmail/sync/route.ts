@@ -302,6 +302,7 @@ export async function POST(req: NextRequest) {
           ...(dealId ? { deal_id: dealId } : {}),
           ...(clientId ? { client_id: clientId } : {}),
           direction,
+          mailbox_email: conn.agentEmail,
           from_email: from,
           to_email: to,
           // Everyone else on the message — otherwise a multi-recipient thread reads as one-to-one.

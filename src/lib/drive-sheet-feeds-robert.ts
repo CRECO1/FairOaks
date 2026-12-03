@@ -1,6 +1,6 @@
 import type { DriveContext } from '@/lib/drive-server';
 import type { FeedData } from '@/lib/drive-sheet';
-import { hiddenDealIds } from '@/lib/crm-auth';
+import { hiddenDealIds, hiddenMailIds } from '@/lib/crm-auth';
 
 // Live feeds for "Robert's outreach emails": the one-to-one emails the team builds for Robert to send to tenants about our listings.
 // Only those: an email counts when it went out from Robert's mailbox with a property flyer attached (filed on that property), or is still
@@ -89,7 +89,10 @@ async function loadMail(dc: DriveContext, cfg: Cfg = ROBERT_CFG): Promise<Mail[]
   const msgs = new Map<string, Msg[]>();
   for (const part of chunk(threads, 100)) {
     const { data } = await dc.admin.from('crm_deal_emails').select('id,gmail_thread_id,direction,from_email,subject,body,created_at,email_at').in('gmail_thread_id', part);
-    for (const m of (data ?? []) as Msg[]) msgs.set(m.gmail_thread_id, [...(msgs.get(m.gmail_thread_id) ?? []), m]);
+    // The sheet is shared: the broker's mail that its subject person isn't on never goes into it, nor mail the viewer can't read.
+    const ids = ((data ?? []) as Msg[]).map(m => m.id);
+    const [a, b] = await Promise.all([hiddenMailIds(robert || dc.ctx.userId, ids), hiddenMailIds(dc.ctx.userId, ids)]);
+    for (const m of ((data ?? []) as Msg[]).filter(m => !a.has(m.id) && !b.has(m.id))) msgs.set(m.gmail_thread_id, [...(msgs.get(m.gmail_thread_id) ?? []), m]);
   }
   const when = (m: Msg) => String(m.email_at ?? m.created_at);
 

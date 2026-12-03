@@ -270,6 +270,20 @@ export async function markLocked<R extends readonly unknown[] | null | undefined
   return list.map(r => (locked.has((r as { id: string }).id) ? { ...(r as object), lead_hold: true } as NonNullable<R>[number] : r));
 }
 
+/**
+ * Logged emails this person may not read: mail on the broker's addresses that they are not on
+ * (supabase/broker-mail-private-2026-12.sql, which the database applies to browser queries). Fails closed.
+ */
+export async function hiddenMailIds(userId: string, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (let i = 0; i < ids.length; i += 500) {
+    const { data, error } = await adminClient().rpc('crm_hidden_mail', { p_user: userId, p_ids: ids.slice(i, i + 500) });
+    if (error) throw new Error(`crm_hidden_mail: ${error.message}`);
+    for (const id of (data ?? []) as string[]) out.add(id);
+  }
+  return out;
+}
+
 /** A profile flagged own_deals_only sees only deals it owns or is added to, whatever its role. */
 export async function ownDealsOnly(userId: string): Promise<boolean> {
   const { data, error } = await adminClient().from('crm_profiles').select('own_deals_only').eq('id', userId).maybeSingle();

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, unauthorized, notFound, assertOwnsResource, hiddenDealIds, excludeHiddenDeals } from '@/lib/crm-auth';
+import { getCrmContext, unauthorized, notFound, assertOwnsResource, hiddenDealIds, excludeHiddenDeals, hiddenMailIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 
 export const dynamic = 'force-dynamic';
@@ -18,14 +18,16 @@ export async function GET(req: NextRequest) {
   if (!(await assertOwnsResource('crm_clients', id, ctx))) return notFound('Contact not found');
   const db = adminClient();
   const hiddenIds = await hiddenDealIds(ctx);   // emails and calls on a deal this person can't see must not show up in a contact's journey either
-  const [{ data: c }, { data: acts }, { data: mail }, { data: calls }, { data: deals }] = await Promise.all([
+  const [{ data: c }, { data: acts }, { data: allMail }, { data: calls }, { data: deals }] = await Promise.all([
     db.from('crm_clients').select('targeted_listing_ids, targeted_at, tagged_listing_ids, last_touched_at').eq('id', id).maybeSingle(),
     db.from('crm_client_activities').select('created_at, tagged_listing_ids').eq('client_id', id).order('created_at', { ascending: true }).limit(500),
-    excludeHiddenDeals(db.from('crm_deal_emails').select('direction, email_at, email_date').eq('client_id', id), hiddenIds).order('email_date', { ascending: true }).limit(500),
+    excludeHiddenDeals(db.from('crm_deal_emails').select('id, direction, email_at, email_date').eq('client_id', id), hiddenIds).order('email_date', { ascending: true }).limit(500),
     excludeHiddenDeals(db.from('crm_call_log').select('started_at').eq('contact_id', id), hiddenIds).order('started_at', { ascending: true }).limit(300),
     db.from('crm_deals').select('id, stage, created_at, property').or(`client_id.eq.${id},additional_contact_ids.cs.{${id}}`).order('created_at', { ascending: true }).limit(50),
   ]);
   const hidden = new Set(hiddenIds);
+  const hiddenMail = await hiddenMailIds(ctx.userId, (allMail ?? []).map(m => m.id as string));
+  const mail = (allMail ?? []).filter(m => !hiddenMail.has(m.id as string));
   const myDeals = (deals ?? []).filter(d => !hidden.has(d.id as string));
   const ms = (v: unknown) => { const t = Date.parse(String(v ?? '')); return Number.isFinite(t) ? t : null; };
   const iso = (t: number | null) => (t ? new Date(t).toISOString() : null);

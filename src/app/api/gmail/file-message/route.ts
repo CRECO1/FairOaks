@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
     ...(dealId ? { deal_id: dealId } : {}),
     ...(clientId ? { client_id: clientId } : {}),
     direction: mine ? 'sent' : 'received',
+    mailbox_email: box.email,
     from_email: h('From'), to_email: h('To'),
     ...(h('Cc').trim() ? { cc_emails: h('Cc').trim() } : {}),
     ...(h('Bcc').trim() ? { bcc_emails: h('Bcc').trim() } : {}),

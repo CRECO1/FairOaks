@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, hiddenMailIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 
 // Unified, newest-first activity feed for one deal: emails, calls, meetings, stage changes
@@ -34,7 +34,8 @@ export async function GET(req: NextRequest) {
   ]);
 
   const items: TimelineItem[] = [];
-  for (const e of emails.data ?? []) items.push({
+  const hiddenMail = await hiddenMailIds(ctx.userId, (emails.data ?? []).map(e => e.id as string));
+  for (const e of (emails.data ?? []).filter(m => !hiddenMail.has(m.id as string))) items.push({
     id: `email:${e.id}`, kind: 'email', at: e.email_date,
     title: `${e.direction === 'sent' ? 'Email sent' : 'Email received'}${e.subject ? ` — ${e.subject}` : ''}`,
     detail: e.direction === 'sent' ? `To ${e.to_email}` : `From ${e.from_email}`,

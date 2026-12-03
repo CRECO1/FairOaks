@@ -9,7 +9,7 @@
  * opening the document from the deal's Docs tab.
  */
 import { adminClient } from '@/lib/supabase-admin';
-import { assertOwnsResource, hiddenDealIds, type CrmContext } from '@/lib/crm-auth';
+import { assertOwnsResource, hiddenDealIds, type CrmContext, hiddenMailIds } from '@/lib/crm-auth';
 import { canAccessLinked } from '@/lib/crm-linked-access';
 import { LISTING_FILES_BUCKET, assertCanAccessListing, listingAccessible } from '@/lib/listing-files-access';
 import { isAdminRole } from '@/lib/crm-auth';
@@ -216,7 +216,7 @@ export async function resolveCrmAttachments(refs: CrmAttachRef[], ctx: CrmContex
       const owned = m?.deal_id ? await assertOwnsResource('crm_deals', m.deal_id as string, ctx)
         : m?.client_id ? await assertOwnsResource('crm_clients', m.client_id as string, ctx) : null;
       const item = Array.isArray(m?.attachments) ? (m!.attachments as StoredAttachment[])[Number(idxStr)] : undefined;
-      if (!m || !owned || !item?.path) return { ok: false, status: 404, error: 'A file from that email is no longer available' };
+      if (!m || !owned || !item?.path || (await hiddenMailIds(ctx.userId, [emailId])).size) return { ok: false, status: 404, error: 'A file from that email is no longer available' };
       name = item.name; mimeType = item.mime || 'application/octet-stream';
       bytes = await fetchBytes(EMAIL_ATTACH_BUCKET, item.path);
     } else {

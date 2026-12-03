@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCrmContext, assertOwnsResource, unauthorized, notFound } from '@/lib/crm-auth';
+import { getCrmContext, assertOwnsResource, unauthorized, notFound, hiddenMailIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { callerMailboxes } from '@/lib/gmail-mailbox';
 import { EMAIL_ATTACH_BUCKET, type StoredAttachment } from '@/lib/email-attachments';
@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
   const owned = row.deal_id
     ? await assertOwnsResource('crm_deals', row.deal_id as string, ctx, { requireOwner: false })
     : row.client_id ? await assertOwnsResource('crm_clients', row.client_id as string, ctx, { requireOwner: false }) : null;
-  if (!owned) return notFound();
+  if (!owned || (await hiddenMailIds(ctx.userId, [emailId])).size) return notFound();
   // Copied into the CRM when the email was logged: anyone with access to the deal/contact can open them, whichever
   // mailbox the message lives in. Part ids "s0", "s1"… index that stored list.
   const stored = Array.isArray(row.attachments) ? (row.attachments as StoredAttachment[]) : null;

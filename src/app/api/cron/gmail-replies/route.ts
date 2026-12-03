@@ -14,6 +14,7 @@
  * (same Gmail id). A message to more than 10 people, or to nobody who is a contact, is never filed.
  */
 import { heldLeadOwner } from '@/lib/lead-hold';
+import { hiddenMailIds } from '@/lib/crm-auth';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { extractEmailText, extractEmailHtml } from '@/lib/gmail-body';
@@ -234,6 +235,7 @@ export async function GET(req: NextRequest) {
             client_id: contact.id,
             ...(dealId ? { deal_id: dealId } : {}),
             direction: 'sent',
+            mailbox_email: conn.gmail_email,
             from_email: hdr(msg, 'From'),
             to_email: hdr(msg, 'To'),
             ...(hdr(msg, 'Cc').trim() ? { cc_emails: hdr(msg, 'Cc').trim() } : {}),
@@ -317,6 +319,7 @@ export async function GET(req: NextRequest) {
           client_id: contact.id,
           ...(dealId ? { deal_id: dealId } : {}),
           direction: 'received',
+          mailbox_email: conn.gmail_email,
           from_email: hdr(msg, 'From'),
           to_email: hdr(msg, 'To'),
           ...(hdr(msg, 'Cc').trim() ? { cc_emails: hdr(msg, 'Cc').trim() } : {}),
@@ -340,6 +343,8 @@ export async function GET(req: NextRequest) {
         const holder = await heldLeadOwner(db, contact.id as string);
         const recipients = new Set<string>(holder ? [holder] : [conn.user_id]);
         if (!holder && contact.agent_id) recipients.add(contact.agent_id);
+        // The broker's mail stays with the people on it: a contact's owner who isn't on this message is not told about it.
+        for (const rid of [...recipients]) if (insRow?.id && (await hiddenMailIds(rid, [insRow.id as string])).size) recipients.delete(rid);
         await db.from('crm_notifications').insert([...recipients].map(rid => ({
           recipient_id: rid, sender_id: null, type: 'email_reply',
           message: `✉ ${name} replied: ${subject.slice(0, 90)}`, entity_type: 'contact', entity_id: contact.id,
