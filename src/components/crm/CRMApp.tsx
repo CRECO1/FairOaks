@@ -16,6 +16,7 @@ import SettingsPage from './SettingsPage';
 import { needsSecondFactor, hasVerifiedFactor } from '@/lib/mfa';
 import { CRM_TOKENS_CSS } from '@/components/crm/crm-tokens-css';
 import { addDaysYmd, isDone } from '@/lib/tasks-view';
+import { waitingLine, isQuietDeal } from '@/lib/waiting-rules';
 import { readWithRetry } from '@/lib/retry-read';
 import ComposeDock, { type ComposeRequest } from './ComposeDock';
 import EmailsSection, { type EmailsTab } from './EmailsSection';
@@ -71,7 +72,7 @@ import MentionTextarea, { parseMentionContactIds, parseMentionIds } from '@/comp
 import { parseListingTagIds, listingTagLabel, listingTagToken, suggestListingTag, type TagListing } from '@/lib/listing-tags';
 import TaggedText from '@/components/crm/TaggedText';
 import ListingFollowUps from '@/components/crm/ListingFollowUps';
-import CallbacksWaiting from '@/components/crm/CallbacksWaiting';
+import PeopleWaiting from '@/components/crm/PeopleWaiting';
 import TargetedFollowUps from '@/components/crm/TargetedFollowUps';
 import ContactJourney from '@/components/crm/ContactJourney';
 import DealActivityTab from '@/components/crm/deal/DealActivityTab';
@@ -1087,6 +1088,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [previewFile, setPreviewFile] = useState<{ url: string; name: string; type?: string | null } | null>(null);
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [callFocusId, setCallFocusId] = useState<string | null>(null);   // a bell tap points at one call in the Calling Log
+  const [callsOpenTexts, setCallsOpenTexts] = useState(false);   // the dashboard's "texts waiting" card opens the Calling Log on its Texts view
+  const [waitingOnMe, setWaitingOnMe] = useState({ callbacks: 0, texts: 0 });   // reported by the dashboard's PeopleWaiting card, for the greeting line
   const [copilotActivityOpen, setCopilotActivityOpen] = useState(false);
   const [backupStatusOpen, setBackupStatusOpen] = useState(false);
   const [uploadFailuresOpen, setUploadFailuresOpen] = useState(false);
@@ -7101,7 +7104,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 deals={deals.filter(d => d.agent_id === profile?.id || (d.assigned_agent_ids ?? []).includes(profile?.id ?? ''))}
                 onOpen={id => { let n = 0; const go = () => { if (openEntityRef.current?.('deal', id) === false && n++ < 12) setTimeout(go, 500); }; go(); }}
                 onTouch={id => { updateDeal(id, {}); showToast('Logged a touch ✓'); }} />
-              <CallbacksWaiting authToken={session?.access_token} userId={profile?.id} businessUnit={businessUnit} onOpen={() => { setPage('tasks'); setTasksSubTab('calls'); }} />
+              <PeopleWaiting authToken={session?.access_token} businessUnit={businessUnit} isMobile={isMobile} onToast={showToast} onCounts={setWaitingOnMe}
+                onOpenQueue={() => { setPage('tasks'); setTasksSubTab('calls'); }}
+                onOpenCall={id => { openEntityRef.current?.('calls', id); }}
+                onOpenTexts={() => { setActiveClient(null); setActiveDeal(null); setCallsOpenTexts(true); setPage('calls'); }} />
               <ListingFollowUps authToken={session?.access_token} userId={profile?.id} onToast={showToast}
                 onOpenContact={id => { let n = 0; const go = () => { if (openEntityRef.current?.('contact', id) === false && n++ < 12) setTimeout(go, 500); }; go(); }} />
               <TargetedFollowUps authToken={session?.access_token} onToast={showToast}
@@ -7159,7 +7165,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
                 const hr = new Date().getHours();
                 const greet = hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
-                const nothing = !overdue.length && !dueToday.length && !thisWeek.length && !inContract.length && !listCalls.length;
+                // People waiting on a call-back or a text, and deals gone quiet, count too: the greeting used to say
+                // "all caught up" right under a card listing six call-backs.
+                const quietDeals = myDeals.filter(d => isQuietDeal(d)).length;
+                const waitingNow = { ...waitingOnMe, overdue: overdue.length, dueToday: dueToday.length, quietDeals };
+                const nothing = !overdue.length && !dueToday.length && !thisWeek.length && !inContract.length && !listCalls.length && !waitingOnMe.callbacks && !waitingOnMe.texts && !quietDeals;
 
                 const cname = (id?: string) => { const c = clients.find(x => x.id === id); return c ? `${c.first_name} ${c.last_name}` : ''; };
                 const tIcon = (t: CRMTask) => <Ico n={t.type === 'call' ? 'phone' : t.type === 'email' ? 'mail' : 'bell'} size={15} />;
@@ -7308,7 +7318,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <div style={{ fontSize: 13, color: isMobile ? 'rgba(255,255,255,.75)' : 'var(--c-muted)', marginTop: 4 }}>
                         {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}
                         {' · '}
-                        {nothing ? "you're all caught up 🎉" : [overdue.length ? `${overdue.length} overdue` : '', `${dueToday.length} due today`, thisWeek.length ? `${thisWeek.length} this week` : ''].filter(Boolean).join(' · ')}
+                        {nothing ? "you're all caught up 🎉" : ([waitingLine(waitingNow), thisWeek.length ? `${thisWeek.length} this week` : ''].filter(Boolean).join(' · ') || 'nothing due today')}
                       </div>
                       {isMobile && (
                         <div style={{ display: 'flex', gap: 8, marginTop: 14, flexWrap: 'wrap' }}>
@@ -7324,7 +7334,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     {nothing && (
                       <div style={{ background: 'var(--c-ok-soft)', border: '1px solid var(--c-ok-line)', borderRadius: 14, padding: '22px 20px', textAlign: 'center', marginBottom: 16 }}>
                         <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--c-ok-ink)' }}>🎉 Nothing needs your attention right now.</div>
-                        <div style={{ fontSize: 13, color: 'var(--c-ok-ink)', marginTop: 4 }}>No tasks due, and your active deals are current.</div>
+                        <div style={{ fontSize: 13, color: 'var(--c-ok-ink)', marginTop: 4 }}>Nobody is waiting on a call or a text, no tasks are due, and your deals are current.</div>
                       </div>
                     )}
 
@@ -12383,6 +12393,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               listings={tagListings}
               focusCallId={callFocusId}
               onFocusDone={() => setCallFocusId(null)}
+              openTexts={callsOpenTexts}
+              onTextsOpened={() => setCallsOpenTexts(false)}
               authToken={session?.access_token}
               showToast={showToast}
               isAdmin={isAdmin}

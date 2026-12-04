@@ -11,6 +11,7 @@ export type JobDef = {
 const n = (d: Record<string, unknown> | null, k: string) => Number(d?.[k] ?? 0) > 0;
 
 export const JOBS: JobDef[] = [
+  { key: 'attention-digest', label: 'Morning "Waiting on you" & 4 PM opens alert', when: 'weekdays at 8 AM and 4 PM Central', maxHours: 80, real: d => n(d, 'sent'), realLabel: 'an alert reached a phone' },
   { key: 'property-inquiry-digest', label: 'Morning inquiry alert', when: 'weekdays about 8–9 AM Central', maxHours: 80, real: d => n(d, 'sent'), realLabel: 'an alert reached a phone' },
   { key: 'targeted-replies', label: 'Outreach reply conversion', when: 'daily about 8:20–9:20 AM Central', maxHours: 36, real: d => n(d, 'converted'), realLabel: 'someone we reached out to was moved to asked' },
   { key: 'second-touch-drafts', label: 'Second-touch drafts', when: 'Mondays about 8:50–9:50 AM Central (drafts only, never sent)', maxHours: 204, real: d => n(d, 'made'), realLabel: 'a second-touch draft was saved' },

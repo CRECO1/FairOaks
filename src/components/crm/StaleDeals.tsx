@@ -2,13 +2,12 @@
 // Dashboard card: open deals nobody has touched in two weeks (10 of 39 in the Nov 2026 usage read). One tap logs a touch
 // (it only moves the deal's "last touch" date to today — nothing is sent), or opens the deal to move it forward.
 import React from 'react';
+import { QUIET_DAYS as DAYS, daysQuiet as daysSince, isQuietDeal } from '@/lib/waiting-rules';   // one rule: this card, the greeting line and the morning alert
 
 export interface StaleDeal { id: string; client: string; property: string; stage: string; last_touch: string }
-const DAYS = 14;
-const daysSince = (d: string) => Math.floor((Date.now() - new Date(d + (d.length === 10 ? 'T12:00:00' : '')).getTime()) / 86400_000);
 
 export default function StaleDeals({ deals, onOpen, onTouch }: { deals: StaleDeal[]; onOpen: (id: string) => void; onTouch: (id: string) => void }) {
-  const stale = deals.filter(d => !['Closed', 'Lost'].includes(d.stage) && d.last_touch && daysSince(d.last_touch) >= DAYS).sort((a, b) => daysSince(b.last_touch) - daysSince(a.last_touch));
+  const stale = deals.filter(d => isQuietDeal(d)).sort((a, b) => daysSince(b.last_touch) - daysSince(a.last_touch));
   if (!stale.length) return null;
   const btn: React.CSSProperties = { fontSize: 12.5, fontWeight: 700, padding: '5px 12px', minHeight: 32, borderRadius: 16, border: '1px solid #c9922c', background: '#fff', color: '#92400e', cursor: 'pointer' };
   return (

@@ -49,6 +49,8 @@ interface Props {
   onMention?: (ids: string[], call: { id: string; caller_name?: string | null; from_number?: string | null }, note: string) => void;
   /** A bell / alert tap points at one call: open it, scroll to it, flash it. */
   focusCallId?: string | null; onFocusDone?: () => void;
+  /** The dashboard's "texts waiting for a reply" card: land on the Texts view showing only those threads, then call onTextsOpened. */
+  openTexts?: boolean; onTextsOpened?: () => void;
 }
 
 const auth = (t?: string): Record<string, string> => (t ? { Authorization: `Bearer ${t}` } : {});
@@ -130,7 +132,7 @@ function preset(kind: 'hour' | 'eod' | 'tmrw'): string {
   return d.toISOString();
 }
 
-export default function CallingLog({ authToken, showToast, isAdmin, isSuperAdmin, businessUnit, onOpenContact, agents = [], listings, onMention, focusCallId, onFocusDone }: Props) {
+export default function CallingLog({ authToken, showToast, isAdmin, isSuperAdmin, businessUnit, onOpenContact, agents = [], listings, onMention, focusCallId, onFocusDone, openTexts, onTextsOpened }: Props) {
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -207,6 +209,8 @@ export default function CallingLog({ authToken, showToast, isAdmin, isSuperAdmin
       widened.current = true; setFilter('all'); setQ(''); setDays(365); setShowInternal(true);
     } else { onFocusDone?.(); }
   }, [focusCallId, calls, loading, onFocusDone]);
+  // Sent here from the dashboard's "texts waiting" card: show the Texts view, only the threads waiting on a reply.
+  useEffect(() => { if (!openTexts) return; setFilter('texts'); setTextsNeedReply(true); onTextsOpened?.(); }, [openTexts, onTextsOpened, setFilter]);
   // The "How did the call go?" prompt logs calls from anywhere in the CRM — refresh when it does.
   useEffect(() => { const h = () => load(); window.addEventListener('crm:calls-changed', h); return () => window.removeEventListener('crm:calls-changed', h); }, [load]);
 
