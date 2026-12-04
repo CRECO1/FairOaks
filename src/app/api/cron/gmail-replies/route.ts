@@ -13,6 +13,7 @@
  * complete without anyone having to send from the CRM. Mail sent from the CRM is already logged and is skipped
  * (same Gmail id). A message to more than 10 people, or to nobody who is a contact, is never filed.
  */
+import { withJobLog } from '@/lib/cron-log';
 import { heldLeadOwner } from '@/lib/lead-hold';
 import { hiddenMailIds } from '@/lib/crm-auth';
 import { safeEqual } from '@/lib/secret-compare';
@@ -156,7 +157,7 @@ async function autoDealFor(db: ReturnType<typeof adminClient>, contactId: string
 const addrOf = (h: string) => (h.match(/<([^>]+)>/)?.[1] ?? h).trim().toLowerCase();
 const hdr = (msg: any, name: string): string => (msg?.payload?.headers ?? []).find((h: { name: string }) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -374,3 +375,5 @@ export async function GET(req: NextRequest) {
   const status = tokenFailures === conns.length ? 500 : 200;
   return NextResponse.json({ ok: status === 200, connections: conns.length, scanned, filed, filedSent, healed, attachmentsChecked, timesSet, errors: errors.slice(0, 5) }, { status });
 }
+
+export const GET = withJobLog('gmail-replies', run);

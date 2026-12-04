@@ -10,12 +10,13 @@
  * Secured with CRON_SECRET (same one used for the campaigns cron).
  */
 
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { runMlsSync } from '@/lib/mls-sync';
 import { ACTIVE_FILTER } from '@/lib/sabor-reso';
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   // Verify the cron secret
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
@@ -48,3 +49,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'MLS sync failed.' }, { status: 500 });
   }
 }
+
+export const GET = withJobLog('mls-sync', run);

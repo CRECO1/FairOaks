@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { runLeaseProspecting, runRentRollProspecting } from '@/lib/lease-prospecting';
@@ -8,7 +9,7 @@ import { runLeaseProspecting, runRentRollProspecting } from '@/lib/lease-prospec
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -20,3 +21,5 @@ export async function GET(req: NextRequest) {
   try { rentRoll = await runRentRollProspecting('commercial', { commit: true }); } catch (e) { rentRoll = { error: e instanceof Error ? e.message : String(e) }; console.error('[cron/lease-expirations] rent roll', e); }
   return NextResponse.json({ commercial: commercial.created, residential: residential.created, rentRoll });
 }
+
+export const GET = withJobLog('lease-expirations', run);

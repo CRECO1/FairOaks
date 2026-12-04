@@ -20,6 +20,7 @@
  * worsens or an hour has passed, and once on recovery. A clean run writes a
  * timestamp and sends nothing.
  */
+import { withJobLog } from '@/lib/cron-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import { adminClient } from '@/lib/supabase-admin';
@@ -54,7 +55,7 @@ async function sendAlert(subject: string, html: string) {
   }
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get('authorization');
   if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
@@ -151,3 +152,5 @@ export async function GET(req: NextRequest) {
     { status: status === 'error' ? 500 : 200 },
   );
 }
+
+export const GET = withJobLog('email-leads', run);

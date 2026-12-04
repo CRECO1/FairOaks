@@ -6,7 +6,8 @@ import { autoTagIdsForText } from '@/lib/lead-listing-tag';
 import { buildOverview, taggedListingIds } from '@/lib/listing-inquiries';
 import { computeInquiryDigest } from '@/lib/inquiry-digest';
 import { recordJobRun } from '@/lib/job-runs';
-import { silentJobs } from '@/lib/job-health';
+import { silentJobs, JOBS, groupOf } from '@/lib/job-health';
+import { standInIfWatchLate } from '@/lib/job-watch';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -40,8 +41,13 @@ export async function GET(req: NextRequest) {
     await check('interest overview builds', async () => { const { data: sa } = await db.from('crm_profiles').select('id').eq('role', 'super_admin').limit(1); const uid = (sa?.[0]?.id as string | undefined) ?? ''; if (!uid) throw new Error('no super_admin profile'); const rows = await buildOverview({ userId: uid, role: 'super_admin', businessUnit: 'commercial' }); if (!Array.isArray(rows)) throw new Error('overview returned no list'); return `${rows.length} properties`; });
     await check('tagged-listing scan runs', async () => { const ids = await taggedListingIds(); return `${ids.length} properties have tags`; });
     await check('scheduled jobs are firing', async () => { const quiet = await silentJobs(db); if (quiet.length) throw new Error(quiet.join('; ')); return 'every scheduled job ran on time'; });
+    // Who watches the watcher: if the hourly job watch (the one that alerts the owner) has gone quiet, run it from here and turn this line red.
+    await check('hourly job watch is running', async () => { const stoodIn = await standInIfWatchLate(db); if (stoodIn) throw new Error(stoodIn); return 'ran within the last 3 hours'; });
     await check('morning alert text builds (not sent)', async () => { const d = await computeInquiryDigest(db); return `${d.messages.length} alert${d.messages.length === 1 ? '' : 's'} would go out now`; });
   } catch (e) { results.push({ name: 'self-check setup', ok: false, note: (e as Error).message.slice(0, 160) }); }
+
+  // Housekeeping: the system jobs sign the log about once an hour each; keep 60 days of those lines (tagging lines are kept).
+  try { await db.from('crm_job_runs').delete().in('job', JOBS.filter(j => groupOf(j) === 'system').map(j => j.key)).lt('ran_at', new Date(Date.now() - 60 * 86_400_000).toISOString()); } catch { /* best effort */ }
 
   const failed = results.filter(r => !r.ok);
   const summary = failed.length ? `FAILED: ${failed.map(f => `${f.name} (${f.note ?? 'error'})`).join('; ')}`.slice(0, 380) : `All ${results.length} checks passed`;

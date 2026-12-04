@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -116,7 +117,7 @@ function deferToNextSendDay(prev: string | null): string {
 /** Resend refusing on volume (daily quota or rate limit) rather than on the message itself. */
 const isQuotaError = (msg: string | null) => /quota|rate.?limit|too many requests|\b429\b/i.test(msg ?? '');
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   // Secure the cron endpoint
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
@@ -501,3 +502,5 @@ export async function GET(req: NextRequest) {
     caps: Object.fromEntries([...capByUnit].map(([u, d]) => [u, { cap: d.cap, reason: d.reason, sentToday: sentToday.get(u) ?? 0 }])),
   });
 }
+
+export const GET = withJobLog('campaigns', run);

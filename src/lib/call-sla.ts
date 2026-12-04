@@ -27,7 +27,7 @@ const LOOKBACK_HOURS = 96;
 const CHOSEN_LOOKBACK_DAYS = 14;
 
 /** Zack's CRM login is the Fair Oaks address; his alerts belong in his CRECO inbox. */
-const ALERT_INBOX: Record<string, string> = { 'info@fairoaksrealtygroup.com': 'zack@crecotx.com' };
+export const ALERT_INBOX: Record<string, string> = { 'info@fairoaksrealtygroup.com': 'zack@crecotx.com' };
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const span = (m: number) => (m < 120 ? `${m} min` : `${Math.round(m / 60)} hours`);

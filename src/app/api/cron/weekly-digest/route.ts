@@ -19,6 +19,7 @@
  * A failed send is recorded through crm_integration_status like the other
  * jobs, so it surfaces on the tracking-health watchdog rather than vanishing.
  */
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
@@ -181,7 +182,7 @@ function buildHtml(d: Digest, ga: Awaited<ReturnType<typeof fetchGaReport>> | nu
   </table></body></html>`;
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -226,3 +227,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'digest failed' }, { status: 500 });
   }
 }
+
+export const GET = withJobLog('weekly-digest', run);

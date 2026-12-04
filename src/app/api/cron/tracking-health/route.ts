@@ -46,6 +46,7 @@
  * for de-duplication, alert on the way into trouble / on worsening / hourly
  * while still broken, one note on recovery, silence when healthy.
  */
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
@@ -114,7 +115,7 @@ async function sendAlert(subject: string, html: string) {
   }
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -318,3 +319,5 @@ export async function GET(req: NextRequest) {
     { status: health.status === 'error' ? 500 : 200 },
   );
 }
+
+export const GET = withJobLog('tracking-health', run);

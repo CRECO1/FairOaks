@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabase-admin';
@@ -24,7 +25,7 @@ export const maxDuration = 300;
  *
  * Secured by CRON_SECRET, like every other cron.
  */
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -75,3 +76,5 @@ export async function GET(req: NextRequest) {
   }
   return NextResponse.json({ ok: true, ms: Date.now() - t0, ...out });
 }
+
+export const GET = withJobLog('reply-scan', run);

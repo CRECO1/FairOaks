@@ -21,7 +21,8 @@ export async function GET(req: NextRequest) {
     .from('crm_backup_runs')
     .select('id, started_at, finished_at, ok, tables_count, contacts, new_files, new_bytes, total_files, total_bytes, failed')
     .order('started_at', { ascending: false })
-    .limit(30);
+    .order('id', { ascending: false })   // a backup can write two rows with one start time; keep their order stable
+    .limit(60);
   if (error) { console.error('[backup-runs]', error); return NextResponse.json({ error: 'Internal error' }, { status: 500 }); }
   return NextResponse.json({ runs: data ?? [] });
 }

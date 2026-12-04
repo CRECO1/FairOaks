@@ -14,6 +14,7 @@
  *   ?limit=40               max messages to scan
  */
 
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
@@ -81,7 +82,7 @@ async function sendFailureAlert(summary: string, details: string[], hint?: strin
   }
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -203,3 +204,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: (err as Error).message ?? 'ingest failed', code }, { status: 500 });
   }
 }
+
+export const GET = withJobLog('broker-ingest', run);

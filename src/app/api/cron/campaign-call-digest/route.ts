@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -19,7 +20,7 @@ const ACTION = 'campaign_call_digest';
 const SHEET = 'https://www.fairoaksrealtygroup.com/crm/commercial?doc=7650a5e5-23ff-4c26-b062-a3f19bcbfebb';
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const dry = req.nextUrl.searchParams.get('dry') === '1';
@@ -58,3 +59,5 @@ ${sections.map(s => `<h3 style="margin:18px 0 6px;">${esc(s.title)} (${s.rows.le
   if (logError) console.error('[campaign-call-digest] sent but not recorded', logError.message);
   return NextResponse.json({ ok: true, new: keys.length });
 }
+
+export const GET = withJobLog('campaign-call-digest', run);

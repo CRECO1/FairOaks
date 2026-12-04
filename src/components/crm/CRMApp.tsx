@@ -73,6 +73,7 @@ import { parseListingTagIds, listingTagLabel, listingTagToken, suggestListingTag
 import TaggedText from '@/components/crm/TaggedText';
 import ListingFollowUps from '@/components/crm/ListingFollowUps';
 import PeopleWaiting from '@/components/crm/PeopleWaiting';
+import SystemWatch from '@/components/crm/SystemWatch';
 import TargetedFollowUps from '@/components/crm/TargetedFollowUps';
 import ContactJourney from '@/components/crm/ContactJourney';
 import DealActivityTab from '@/components/crm/deal/DealActivityTab';
@@ -6754,7 +6755,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
           )}
           <button className="crm-nav" onClick={() => setCopilotActivityOpen(true)}><Ico n="eye" />{isSuperAdmin ? 'Agent Activity' : 'My Activity'}</button>
           {/* Owner-only; /api/crm/backup-runs also 403s everyone but super_admin. */}
-          {isSuperAdmin && <button className="crm-nav" onClick={() => setBackupStatusOpen(true)}><Ico n="file" />Backups</button>}
+          {isSuperAdmin && <button className="crm-nav" onClick={() => setBackupStatusOpen(true)}><Ico n="file" />System health</button>}
           {isAdmin && <button className="crm-nav" onClick={() => setUploadFailuresOpen(true)}><Ico n="file" />Failed uploads</button>}
           {isSuperAdmin && <button className="crm-nav" onClick={() => setDeletedItemsOpen(true)}><Ico n="trash" />Recently Deleted</button>}
           {/* Owner-only. The server also 403s non-super_admin, so hiding this
@@ -6952,7 +6953,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 if (isSuperAdmin) entries.push({ id: 'billing', ico: 'receipt', label: 'Billing', href: 'https://www.crecotx.com/billing/' });
                 if (isSuperAdmin) entries.push({ id: 'lead-attribution', ico: 'chart', label: 'Lead Attribution', on: page === 'lead-attribution', onClick: go(() => setPage('lead-attribution')) });
                 if (isAdmin) entries.push({ id: 'plaza-site', ico: 'tree', label: 'Plaza Site', on: page === 'plaza-site', badge: plazaPending, onClick: go(() => setPage('plaza-site')) });
-                if (isSuperAdmin) entries.push({ id: 'backups', ico: 'file', label: 'Backups', onClick: go(() => setBackupStatusOpen(true)) });
+                if (isSuperAdmin) entries.push({ id: 'backups', ico: 'file', label: 'System health', onClick: go(() => setBackupStatusOpen(true)) });
                 if (isAdmin) entries.push({ id: 'failed-uploads', ico: 'file', label: 'Failed uploads', onClick: go(() => setUploadFailuresOpen(true)) });
                 if (isSuperAdmin) entries.push({ id: 'deleted', ico: 'trash', label: 'Recently Deleted', onClick: go(() => setDeletedItemsOpen(true)) });
                 return renderMoreGrid('main', entries);
@@ -7104,6 +7105,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 deals={deals.filter(d => d.agent_id === profile?.id || (d.assigned_agent_ids ?? []).includes(profile?.id ?? ''))}
                 onOpen={id => { let n = 0; const go = () => { if (openEntityRef.current?.('deal', id) === false && n++ < 12) setTimeout(go, 500); }; go(); }}
                 onTouch={id => { updateDeal(id, {}); showToast('Logged a touch ✓'); }} />
+              {isSuperAdmin && <SystemWatch authToken={session?.access_token} isMobile={isMobile} onOpen={() => setBackupStatusOpen(true)} />}
               <PeopleWaiting authToken={session?.access_token} businessUnit={businessUnit} isMobile={isMobile} onToast={showToast} onCounts={setWaitingOnMe}
                 onOpenQueue={() => { setPage('tasks'); setTasksSubTab('calls'); }}
                 onOpenCall={id => { openEntityRef.current?.('calls', id); }}

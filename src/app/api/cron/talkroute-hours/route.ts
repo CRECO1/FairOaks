@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { getNumberDestination, isBusinessOpen, setNumberDestination, talkrouteConfigured } from '@/lib/talkroute';
@@ -20,7 +21,7 @@ const NUMBERS: Array<{ id: string; label: string; team: string }> = [
   { id: '142802', label: 'Fair Oaks 210-390-9997', team: '5063974a-381b-11f1-b25d-246e96bdfb98' },
 ];
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (!talkrouteConfigured()) return NextResponse.json({ skipped: 'TALKROUTE_API_KEY not set' });
@@ -36,3 +37,5 @@ export async function GET(req: NextRequest) {
   }
   return NextResponse.json({ ok: true, open, results });
 }
+
+export const GET = withJobLog('talkroute-hours', run);

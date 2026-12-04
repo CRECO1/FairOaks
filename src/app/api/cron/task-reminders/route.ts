@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -16,7 +17,7 @@ function adminClient() { return createClient(SUPABASE_URL, SERVICE_KEY); }
  * Runs daily (weekdays 8 AM CT). Sends each agent an email digest of their
  * overdue + due-today open tasks. Secured by CRON_SECRET.
  */
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -250,12 +251,14 @@ export async function GET(req: NextRequest) {
 </body>
 </html>`;
 
-      await resend.emails.send({
+      // Resend reports a rejected send in `error` instead of throwing; without this check a rejected email was counted as sent.
+      const { error: sendErr } = await resend.emails.send({
         from: 'Fair Oaks Realty Group <noreply@fairoaksrealtygroup.com>',
         to: agent.email,
         subject: `📋 ${summary} need your attention today`,
         html,
       });
+      if (sendErr) throw new Error(sendErr.message || 'send rejected');
       sent++;
     } catch (err) {
       console.error('[task-reminders] send error for', agent.email, err);
@@ -266,3 +269,5 @@ export async function GET(req: NextRequest) {
   console.log(`[task-reminders] sent=${sent} agents=${Object.keys(byAgent).length} errors=${errors.length}`);
   return NextResponse.json({ sent, total_agents: Object.keys(byAgent).length, errors });
 }
+
+export const GET = withJobLog('task-reminders', run);

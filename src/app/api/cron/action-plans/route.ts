@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { tagCampaignLinks, campaignSlug } from '@/lib/campaign-utm';
@@ -62,7 +63,7 @@ interface EnrollmentRecord {
   client: { id: string; first_name: string; last_name: string; email: string; phone?: string; cell_phone?: string; type: string; agent_id?: string; unsubscribe_token?: string; unsubscribed_at?: string | null };
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   // Secure the cron endpoint
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
@@ -320,3 +321,5 @@ async function completePlan(
     }
   }
 }
+
+export const GET = withJobLog('action-plans', run);

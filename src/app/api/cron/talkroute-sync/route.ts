@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabase-admin';
@@ -21,7 +22,7 @@ export const maxDuration = 60;
  * agent has done to a row (handled, notes, contact link) is left alone. The
  * webhook gets calls in faster; this is what makes the log complete.
  */
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret || !safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -56,3 +57,5 @@ export async function GET(req: NextRequest) {
     return dbError('cron/talkroute-sync', e);
   }
 }
+
+export const GET = withJobLog('talkroute-sync', run);

@@ -10,6 +10,7 @@
  * Secured with CRON_SECRET (same one as the other crons).
  */
 
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { reconcileOffMarket } from '@/lib/mls-sync';
@@ -17,7 +18,7 @@ import { reconcileOffMarket } from '@/lib/mls-sync';
 // Paging SABOR's full ~30k active feed takes well over the default budget.
 export const maxDuration = 300;
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -32,3 +33,5 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'reconcile failed' }, { status: 500 });
   }
 }
+
+export const GET = withJobLog('mls-reconcile', run);

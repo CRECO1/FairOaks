@@ -7,6 +7,7 @@
  * even if they haven't used the CRM in a while.
  */
 
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -14,7 +15,7 @@ import { decryptToken, encryptToken } from '@/lib/token-crypto';
 import { dbError } from '@/lib/crm-auth';
 import { gmailRefreshKey } from '@/lib/broker-ingest/gmail';
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -102,3 +103,5 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ refreshed, failed, total: connections.length });
 }
+
+export const GET = withJobLog('gmail-token-refresh', run);

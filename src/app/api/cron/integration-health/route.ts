@@ -14,6 +14,7 @@
  * can only detect a failure — not forecast it. The true "warn before it runs dry" is
  * Anthropic console → Billing → auto-reload + low-balance email notifications.
  */
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
@@ -49,7 +50,7 @@ function alertHtml(h: IntegrationHealth) {
     </div>`;
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -81,3 +82,5 @@ export async function GET(req: NextRequest) {
   await supabase.from('crm_integration_status').upsert({ id: KEY, last_status: h.status, last_alert_at: newAlertAt, updated_at: new Date().toISOString() });
   return NextResponse.json({ status: h.status, note: h.note, alerted });
 }
+
+export const GET = withJobLog('integration-health', run);

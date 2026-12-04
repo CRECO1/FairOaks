@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
@@ -152,7 +153,7 @@ async function agedLeadBackstop(db: AnyDb): Promise<{ checked: number; created: 
   return { checked: leads.length, created };
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -270,3 +271,5 @@ export async function GET(req: NextRequest) {
   console.log(`[lead-sla] checked ${leads.length}, sent ${sent}`, JSON.stringify(results));
   return NextResponse.json({ checked: leads.length, sent, results, calls, aged });
 }
+
+export const GET = withJobLog('lead-sla', run);

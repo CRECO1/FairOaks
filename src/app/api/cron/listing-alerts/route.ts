@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { Resend } from 'resend';
@@ -14,7 +15,7 @@ function formatPrice(n: number): string {
   return n.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
 }
 
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   // Verify cron secret
   const authHeader = req.headers.get('authorization');
   const cronSecret = process.env.CRON_SECRET;
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ matched: 0, sent: 0 });
   }
 
-  let sent = 0;
+  let sent = 0, failed = 0;
 
   for (const alert of alerts) {
     // Match listings to this alert
@@ -109,7 +110,8 @@ export async function GET(req: NextRequest) {
     }).join('');
 
     try {
-      await resend.emails.send({
+      // Resend reports a rejected send in `error` instead of throwing; without this check a rejected alert was counted as sent.
+      const { error: sendErr } = await resend.emails.send({
         from: `Fair Oaks Realty Group <${FROM_EMAIL}>`,
         to: alert.email,
         headers: {
@@ -137,11 +139,15 @@ export async function GET(req: NextRequest) {
             </p>
           </div>`,
       });
+      if (sendErr) throw new Error(sendErr.message || 'send rejected');
       sent++;
     } catch (e) {
+      failed++;
       console.error(`Failed to send alert to ${alert.email}:`, e);
     }
   }
 
-  return NextResponse.json({ newListings: newListings.length, alertsChecked: alerts.length, sent });
+  return NextResponse.json({ newListings: newListings.length, alertsChecked: alerts.length, sent, failed });
 }
+
+export const GET = withJobLog('listing-alerts', run);

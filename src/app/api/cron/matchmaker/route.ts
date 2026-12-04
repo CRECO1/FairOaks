@@ -1,3 +1,4 @@
+import { withJobLog } from '@/lib/cron-log';
 import { safeEqual } from '@/lib/secret-compare';
 import { NextRequest, NextResponse } from 'next/server';
 import { adminClient } from '@/lib/supabase-admin';
@@ -23,7 +24,7 @@ const MAX_EMAILS = 60;    // a guard, not a target
  * Opt-in by design: req_auto_match defaults to false, so this does nothing until someone turns it on for a tenant. If the database
  * update (supabase/matchmaker-needs-2026-11.sql) has not been applied yet it answers { setup_needed: true } and exits quietly.
  */
-export async function GET(req: NextRequest) {
+async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   if (!cronSecret || !safeEqual(req.headers.get('authorization'), `Bearer ${cronSecret}`)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const dry = req.nextUrl.searchParams.get('dry') === '1';
@@ -72,3 +73,5 @@ export async function GET(req: NextRequest) {
   }
   return NextResponse.json({ tenants: tenants.length, sent, dry, report });
 }
+
+export const GET = withJobLog('matchmaker', run);
