@@ -12,8 +12,9 @@
  * check (expected bounce estimate) and nothing else; it never unsubscribes anyone.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { EMAIL_OK_TAG } from '@/lib/campaign-delivery';
 
-const FREE_MAIL = new Set([
+export const FREE_MAIL = new Set([
   'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com', 'icloud.com',
   'me.com', 'mac.com', 'aol.com', 'comcast.net', 'sbcglobal.net', 'att.net', 'bellsouth.net', 'verizon.net', 'cox.net', 'protonmail.com',
 ]);
@@ -25,7 +26,7 @@ export const RISK_RATE = { free: 0.03, corporate: 0.12, guessed: 0.32, bouncedDo
 export interface RiskContext {
   /** Domains where at least one address has hard-bounced. */
   riskyDomains: Set<string>;
-  /** Client ids we've delivered to before (any prior 'sent') or who opened/clicked. */
+  /** Client ids we've delivered to before (any prior 'sent'), who opened/clicked, or whose address a person vouched for (tag "Email OK"). */
   proven: Set<string>;
 }
 
@@ -43,12 +44,15 @@ export async function loadRiskContext(db: SupabaseClient, clientIds: string[]): 
   const proven = new Set<string>();
   for (let i = 0; i < clientIds.length; i += 200) {
     const ids = clientIds.slice(i, i + 200);
-    const [{ data: sent }, { data: eng }] = await Promise.all([
+    const [{ data: sent }, { data: eng }, { data: vouched }] = await Promise.all([
       db.from('crm_campaign_sends').select('client_id').eq('status', 'sent').in('client_id', ids),
       db.from('email_tracking_events').select('client_id').in('event_type', ['open', 'click']).in('client_id', ids),
+      // "Address is good, send" on a held-back recipient puts this tag on the contact (POST /api/campaigns/[id]/release-held).
+      db.from('crm_clients').select('id').contains('tags', [EMAIL_OK_TAG]).in('id', ids),
     ]);
     for (const r of sent ?? []) proven.add(r.client_id as string);
     for (const r of eng ?? []) proven.add(r.client_id as string);
+    for (const r of vouched ?? []) proven.add(r.id as string);
   }
   const riskyDomains = new Set<string>();
   const { data: dead } = await db.from('crm_dead_emails').select('email');

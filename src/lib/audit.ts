@@ -38,7 +38,7 @@ export type AuditAction =
   // arguments are recorded as field names and lengths, not content.
   | 'copilot_tool'
   // Merging duplicate contacts destroys records, so it's on the audited trail.
-  | 'merge_contacts'
+  | 'merge_contacts' | 'campaign_release_held'
   // Anti-scrape: read volume past the alert threshold.
   | 'bulk_read_detected'
   // Screen protection (components/crm/CrmShield.tsx): an automated browser was

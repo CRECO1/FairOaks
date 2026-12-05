@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { getCrmContext, isAdminRole, unauthorized, dbError, lockedClientIds } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { guardRead, capLimit } from '@/lib/crm-read-guard';
+import { buildMatchIndex, findMatches, type MatchContact } from '@/lib/contact-match';
 
 // Master contact list = crm_clients. This route powers contact pickers (e.g. the
 // Add-Property "Listing Broker" field) so contacts are LINKED, never duplicated.
@@ -58,6 +59,11 @@ export async function GET(req: NextRequest) {
 
 // POST /api/crm/contacts — create a contact in the master list and return it, so a
 // broker read off a flyer that isn't already a contact is added ONCE (no dupes).
+//
+// "Once" is checked here (2026-12): before adding, the workspace is searched for the same email, the same name and
+// company, or the same name and phone (src/lib/contact-match.ts). On a match the card already on file is returned with
+// `existing: true` and nothing is added. A match the caller is not allowed to see (a held lead, a locked contact) is
+// never returned: the add goes ahead as before, so this cannot be used to find out who is on file.
 export async function POST(req: NextRequest) {
   const ctx = await getCrmContext(req);
   if (!ctx) return unauthorized();
@@ -99,6 +105,29 @@ export async function POST(req: NextRequest) {
     cell_phone: str(body.cell_phone),
   };
   for (const [k, v] of Object.entries(optional)) if (v !== null) rec[k] = v;
+
+  // Already on file? Look only at cards that could match: same email, or same last name / same first name.
+  try {
+    const unit = rec.business_unit as string;
+    const safe = (v: string) => v.replace(/[%,()*\\]/g, ' ').trim();
+    const ors: string[] = [];
+    if (optional.email) ors.push(`email.ilike.${safe(optional.email)}`);
+    if (first && last) ors.push(`and(first_name.ilike.${safe(first)},last_name.ilike.${safe(last)})`);
+    if (ors.length) {
+      const { data: near } = await adminClient().from('crm_clients')
+        .select(`${CLIENT_COLS}, extra_emails, zip, lead_hold`).eq('business_unit', unit).or(ors.join(',')).limit(50);
+      const candidate: MatchContact = { first_name: first, last_name: last, business_name: business, email: optional.email, phone: optional.phone, cell_phone: optional.cell_phone };
+      const strong = findMatches(candidate, buildMatchIndex((near ?? []) as unknown as (MatchContact & { id: string; lead_hold?: boolean | null })[])).filter(m => m.strong);
+      if (strong.length) {
+        const locked = await lockedClientIds(ctx);
+        const visible = strong.find(m => !locked.has(m.contact.id) && !(m.contact.lead_hold && ctx.role !== 'super_admin'));
+        if (visible) {
+          const { extra_emails: _e, zip: _z, lead_hold: _h, ...card } = visible.contact as unknown as Record<string, unknown>;
+          return NextResponse.json({ contact: card, existing: true, matched_on: visible.kind });
+        }
+      }
+    }
+  } catch (e) { console.error('[api/crm/contacts POST] duplicate check', e); }   // the check never blocks an add
 
   const { data, error } = await adminClient().from('crm_clients').insert(rec).select(CLIENT_COLS).single();
   if (error) return dbError('api/crm/contacts POST', error);

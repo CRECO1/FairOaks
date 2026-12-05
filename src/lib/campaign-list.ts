@@ -1,3 +1,4 @@
+import { deliveryCounts } from '@/lib/campaign-delivery';
 import { adminClient } from '@/lib/supabase-admin';
 import { isAdminRole } from '@/lib/crm-auth';
 import { computeEngagement, fetchAll, tenantNoticeIds, type CampaignFunnel } from '@/lib/campaign-engagement';
@@ -70,21 +71,39 @@ export async function buildCampaignList(
 
   // Paged: PostgREST stops at 1000 rows, and this table passed that in Oct 2026 —
   // every stat on this page was quietly computed from a truncated list.
-  const sends: { campaign_id: string; sent_at: string; opened_at: string | null; tracking_id: string | null; status: string; type: string }[] = [];
+  const sends: { campaign_id: string; client_id: string; sent_at: string; opened_at: string | null; tracking_id: string | null; status: string; type: string; error_message: string | null }[] = [];
   // The send stats and the tenant-notice check are independent reads — run them together
   // (they used to run back to back, ~0.9s of the response).
   const parts: string[][] = [];
   for (let i = 0; i < ids.length; i += 80) parts.push(ids.slice(i, i + 80));
-  const [sendParts, noticeSet] = await Promise.all([
+  const [sendParts, noticeSet, bounceParts] = await Promise.all([
     Promise.all(parts.map(part => fetchAll<typeof sends[number]>((a, b) => supabase
       .from('crm_campaign_sends')
-      .select('campaign_id, sent_at, opened_at, tracking_id, status, type')
+      .select('campaign_id, client_id, sent_at, opened_at, tracking_id, status, type, error_message')
       .in('campaign_id', part)
       .order('sent_at', { ascending: false })
       .range(a, b)))),
     tenantNoticeIds(supabase, ids).catch(() => null),
+    // Who bounced, per campaign (the Resend webhook logs each bounce in email_tracking_events). The list still loads
+    // if this read fails: the bounce figures are then simply absent.
+    Promise.all(parts.map(part => fetchAll<{ campaign_id: string; client_id: string }>((a, b) => supabase
+      .from('email_tracking_events')
+      .select('campaign_id, client_id')
+      .eq('event_type', 'bounce')
+      .in('campaign_id', part)
+      .order('id')
+      .range(a, b)))).catch(() => null),
   ]);
   for (const part of sendParts) sends.push(...part);
+  const bouncedBy = new Map<string, Set<string>>();
+  for (const part of bounceParts ?? []) for (const b of part) {
+    if (!b.client_id) continue;
+    const set = bouncedBy.get(b.campaign_id); if (set) set.add(b.client_id); else bouncedBy.set(b.campaign_id, new Set([b.client_id]));
+  }
+  // Sent / bounced / held back per campaign (src/lib/campaign-delivery.ts). `sends` is newest first, which is what
+  // "held back right now" needs: someone held back once and mailed later is not counted.
+  const sendsBy = new Map<string, typeof sends>();
+  for (const s of sends) { const l = sendsBy.get(s.campaign_id); if (l) l.push(s); else sendsBy.set(s.campaign_id, [s]); }
 
   // Build per-campaign stats: last_sent_at, send_count, open_rate
   const statsMap: Record<string, { lastSent: string | null; sentCount: number; openedCount: number; trackedCount: number }> = {};
@@ -152,6 +171,10 @@ export async function buildCampaignList(
       last_sent_at: st?.lastSent ?? null,
       send_count: st?.sentCount ?? 0,
       open_rate: openRate,
+      ...(() => {
+        const d = deliveryCounts(sendsBy.get(c.id) ?? [], bouncedBy.get(c.id) ?? []);
+        return { bounce_count: bounceParts ? d.bounced : null, bounce_rate: bounceParts ? d.bounceRate : null, held_count: d.held };
+      })(),
       // Human clickers only — mail-scanner link checks are filtered out.
       click_count: f?.clickers ?? 0,
       click_rate: f?.click_rate ?? null,

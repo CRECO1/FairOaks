@@ -8,7 +8,9 @@ import { agentTitle } from '@/lib/agent-title';
 import { marketingDailyCap, type CapDecision } from '@/lib/email-volume';
 import { tagCampaignLinks, campaignSlug } from '@/lib/campaign-utm';
 import { campaignHealth, breakerTripped, BREAKER, CANARY } from '@/lib/campaign-health';
-import { loadRiskContext, addressRisk } from '@/lib/email-risk';
+import { loadRiskContext, addressRisk, FREE_MAIL } from '@/lib/email-risk';
+import { deadDomainsOf, domainOfEmail } from '@/lib/email-domain-check';
+import { heldMessage } from '@/lib/campaign-delivery';
 import { recordIntegrationFailure } from '@/lib/integration-alert';
 import { usesMarketReport, getMarketReportMerge, applyMarketReport, type MarketReportMerge } from '@/lib/market-report-email';
 
@@ -252,6 +254,15 @@ async function run(req: NextRequest) {
   }
   // Recipients we have never mailed or who never engaged, and domains that have bounced — for the risky-address hold.
   const riskCtx = await loadRiskContext(supabase, [...new Set((enrollments as any[]).map(e => String(e.client_id)))]).catch(() => null);
+  // Domains that cannot receive email at all (the domain does not exist, or it has no mail server): a free lookup of the
+  // at most 50 recipients of this run, nothing is sent to anyone. These are held back on EVERY campaign, whether or not
+  // its risky-address hold is on, because such an address bounces every time. A lookup that is unsure, slow or failing
+  // counts as fine (src/lib/email-domain-check.ts).
+  const deadDomains = await deadDomainsOf(
+    (enrollments as any[]).filter(e => e.campaign?.type === 'email').map(e => e.client?.email as string | null),
+    { skip: FREE_MAIL, budgetMs: 8000 },
+  ).catch(() => new Set<string>());
+  let heldBack = 0;
 
   for (const enrollment of (enrollments as any[])) {
     const campaign = enrollment.campaign;
@@ -364,12 +375,19 @@ async function run(req: NextRequest) {
       if (withinWindow) {
         status = 'skipped';
         errorMessage = `Already sent ${campaign.frequency} campaign to this recipient on ${priorSend!.slice(0, 10)} — inside the ${windowDays}-day cadence window`;
+      } else if (campaign.type === 'email' && client.email && deadDomains.has(domainOfEmail(client.email))) {
+        // The domain cannot receive mail. Held back, never unsubscribed and never added to the dead-email list from here:
+        // correcting the address on the contact and releasing it on the campaign sends it.
+        status = 'skipped';
+        errorMessage = heldMessage('dead-domain', domainOfEmail(client.email));
+        heldBack++;
       } else if (campaign.type === 'email' && campaign.hold_risky_addresses && riskCtx && client.email
         && !riskCtx.proven.has(client.id) && addressRisk(client, riskCtx)) {
         // Held, not deleted: a guessed-style address or one at a domain that has already bounced, that we have never
-        // delivered to. Mailing it is a ~1-in-3 bounce. Verify the address (or mail it one-to-one) to release it.
+        // delivered to. Mailing it is a ~1-in-3 bounce. "Address is good, send" on the campaign releases it.
         status = 'skipped';
-        errorMessage = `Held to protect deliverability: unverified address (${addressRisk(client, riskCtx) === 'guessed-pattern' ? 'guessed-style' : 'domain has bounced before'})`;
+        errorMessage = heldMessage(addressRisk(client, riskCtx)!);
+        heldBack++;
       } else if (campaign.type === 'email') {
         if (!client.email) {
           status = 'skipped';
@@ -498,7 +516,7 @@ async function run(req: NextRequest) {
   }
 
   return NextResponse.json({
-    processed: enrollments.length, sent, failed, deferred, held,
+    processed: enrollments.length, sent, failed, deferred, held, held_back: heldBack,
     caps: Object.fromEntries([...capByUnit].map(([u, d]) => [u, { cap: d.cap, reason: d.reason, sentToday: sentToday.get(u) ?? 0 }])),
   });
 }

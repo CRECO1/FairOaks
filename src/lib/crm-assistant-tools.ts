@@ -2236,6 +2236,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
           email_subject: String(input.email_subject).trim(), email_body: stripActiveContent(String(input.email_body)),
           business_unit: ctx.businessUnit ?? 'commercial', created_by: ctx.userId, sender_agent_id: ctx.userId,
           project_id: projectId, listing_id: listingId, send_date: sendDate, send_time: sendTime,
+          hold_risky_addresses: true,   // same default as the campaign editor
         }).select('id, name, status, email_subject, project_id').single();
         if (error) return j({ error: error.message });
         await logCopilot(db, ctx, `Drafted campaign “${data.name}” (unsent draft)`);

@@ -75,7 +75,8 @@ export async function POST(req: NextRequest) {
     created_by: ctx.userId,
     // Admin-only (PATCH enforces the same): the campaign's "send as" agent is ignored for everyone else.
     sender_agent_id: isAdminRole(ctx.role) ? (sender_agent_id || null) : null,
-    hold_risky_addresses: hold_risky_addresses === true,
+    // On unless the editor switched it off (2026-12): a new campaign holds back risky, never-mailed addresses by default.
+    hold_risky_addresses: hold_risky_addresses !== false,
     // The property this campaign markets — feeds that listing's Prospects tab.
     listing_id: listing_id || null,
     business_unit: campaignUnit,

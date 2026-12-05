@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { loadRiskContext, addressRisk, bounceChance } from '@/lib/email-risk';
+import { loadRiskContext, addressRisk, bounceChance, FREE_MAIL } from '@/lib/email-risk';
+import { deadDomainsOf, domainOfEmail } from '@/lib/email-domain-check';
 import { CANARY, BREAKER } from '@/lib/campaign-health';
 import { getCrmContext, isAdminRole, unauthorized, notFound } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
@@ -157,6 +158,21 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         items: sample(riskyItems),
       });
     } catch (e) { console.error('[preflight] list health', e); }
+  }
+
+  // ── Domains that cannot receive email (a free lookup; nothing is sent, and an unsure answer counts as fine) ──
+  if (isEmail && deliverable.length) {
+    try {
+      const deadDomains = await deadDomainsOf(deliverable.map(e => e.client!.email), { skip: FREE_MAIL, budgetMs: 15_000 });
+      const hit = deliverable.filter(e => deadDomains.has(domainOfEmail(e.client!.email)));
+      checks.push(hit.length
+        ? {
+            key: 'domains', label: 'Domains that cannot receive email', status: 'warn',
+            detail: `${hit.length} recipient${hit.length > 1 ? 's are' : ' is'} at a domain with no mail server, so the email would bounce. ${hit.length > 1 ? 'They are' : 'It is'} held back automatically (not mailed). Check the spelling of the address on the contact.`,
+            items: sample(hit.map(e => `${name(e.client!)} <${e.client!.email}>`)),
+          }
+        : { key: 'domains', label: 'Every domain can receive email', status: 'pass', detail: '' });
+    } catch (e) { console.error('[preflight] domains', e); }
   }
 
   if (isEmail) {

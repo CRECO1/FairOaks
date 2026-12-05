@@ -81,8 +81,20 @@ async function recordCampaignEvent(
       const { data: planSend } = await supabase.from('crm_action_plan_sends')
         .select('client_id').eq('provider_id', emailId).maybeSingle();
       clientId = (planSend?.client_id as string | undefined) ?? null;
+      // A hard bounce also goes on the dead-email list. For a campaign send the database does that by itself (the
+      // crm_clients_learn_dead_email trigger looks for a logged bounce event); these sends log no such event, so until
+      // 2026-12 the contact was stopped but the address was never listed: the risky-address hold did not learn the
+      // domain, and the same address on another card stayed mailable. A complaint is NOT listed (the address works).
+      const listDead = async (addresses: (string | null | undefined)[]) => {
+        if (!hard) return;
+        const rows = [...new Set(addresses.map(a => String(a ?? '').toLowerCase().trim()).filter(a => a.includes('@')))]
+          .map(email => ({ email, reason: 'hard bounce', source: 'resend webhook' }));
+        if (rows.length) await supabase.from('crm_dead_emails').upsert(rows, { onConflict: 'email', ignoreDuplicates: true }).then(({ error }) => { if (error) console.error('[resend webhook] dead-email list', error.message); });
+      };
       if (clientId) {
         await supabase.from('crm_clients').update({ unsubscribed_at: new Date().toISOString() }).eq('id', clientId).is('unsubscribed_at', null);
+        const { data: who } = await supabase.from('crm_clients').select('email').eq('id', clientId).maybeSingle();
+        await listDead([who?.email as string | null | undefined]);
         return NextResponse.json({ ok: true, suppressed: 'action-plan send', event: eventType });
       }
       // Last resort: match the recipient address itself (an exact, lower-cased match only).
@@ -92,6 +104,7 @@ async function recordCampaignEvent(
         const { data: hit } = await supabase.from('crm_clients').select('id, email').in('email', emails).is('unsubscribed_at', null).limit(5);
         const exact = (hit ?? []).filter(c => emails.includes(String(c.email ?? '').toLowerCase().trim()));
         for (const c of exact) await supabase.from('crm_clients').update({ unsubscribed_at: new Date().toISOString() }).eq('id', c.id).is('unsubscribed_at', null);
+        await listDead(exact.map(c => c.email as string | null));
         if (exact.length) return NextResponse.json({ ok: true, suppressed: 'by address', event: eventType, contacts: exact.length });
       }
     }

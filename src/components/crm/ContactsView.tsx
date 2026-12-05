@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { reachOf } from '@/lib/contact-reach';
 
 /**
  * The Contacts page: a search box, one-tap filter chips and a clean table of rows.
@@ -15,6 +16,7 @@ export interface ContactRow {
   id: string;
   first_name?: string | null; last_name?: string | null; business_name?: string | null;
   email?: string | null; phone?: string | null; cell_phone?: string | null;
+  extra_emails?: string[] | null; address?: string | null; city?: string | null; zip?: string | null;
   type: string; agent_id?: string | null; business_unit?: string | null;
   tags?: string[] | null; lead_source?: string | null; asset_types?: string[] | null;
   last_touched_at?: string | null; created_at: string;
@@ -36,6 +38,8 @@ export interface ContactsViewProps {
   tag: string; setTag: (v: string) => void;
   needsTouchOnly: boolean; setNeedsTouchOnly: (v: boolean) => void; needsTouchIds: ReadonlySet<string>;
   noInfoOnly: boolean; setNoInfoOnly: (v: boolean) => void;
+  /** Only contacts with a mailing address and no email or phone (mostly owner companies from county records). */
+  mailOnly: boolean; setMailOnly: (v: boolean) => void;
   heldOnly: boolean; setHeldOnly: (v: boolean) => void;
   campaignOnly: boolean; setCampaignOnly: (v: boolean) => void;
   dealOnly: boolean; setDealOnly: (v: boolean) => void;
@@ -92,7 +96,9 @@ export default function ContactsView(p: ContactsViewProps) {
     if (p.owner && c.agent_id !== p.owner) return false;
     if (p.needsTouchOnly && !p.needsTouchIds.has(c.id)) return false;
     if (p.heldOnly && !c.lead_hold) return false;
-    if (p.noInfoOnly && (c.email || c.phone || c.cell_phone)) return false;
+    // src/lib/contact-reach.ts: "no way to reach" = no email, no phone and no mailing address; "mail only" is its own group.
+    if (p.noInfoOnly && reachOf(c) !== 'none') return false;
+    if (p.mailOnly && reachOf(c) !== 'mail') return false;
     if (p.campaignOnly && !inCampaign(c.id)) return false;
     if (p.dealOnly && !hasDeal(c.id)) return false;
     const words = p.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -124,20 +130,21 @@ export default function ContactsView(p: ContactsViewProps) {
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.clients, p.search, p.type, p.source, p.tag, p.spec, p.owner, p.needsTouchOnly, p.needsTouchIds, p.heldOnly, p.noInfoOnly, p.campaignOnly, p.dealOnly, p.sort, p.dealsByClient, p.enrollmentsByClient, ownerFirst]);
+  }, [p.clients, p.search, p.type, p.source, p.tag, p.spec, p.owner, p.needsTouchOnly, p.needsTouchIds, p.heldOnly, p.noInfoOnly, p.mailOnly, p.campaignOnly, p.dealOnly, p.sort, p.dealsByClient, p.enrollmentsByClient, ownerFirst]);
 
-  useEffect(() => { setLimit(WINDOW); }, [p.search, p.type, p.source, p.tag, p.spec, p.owner, p.needsTouchOnly, p.heldOnly, p.noInfoOnly, p.campaignOnly, p.dealOnly, p.sort]);
+  useEffect(() => { setLimit(WINDOW); }, [p.search, p.type, p.source, p.tag, p.spec, p.owner, p.needsTouchOnly, p.heldOnly, p.noInfoOnly, p.mailOnly, p.campaignOnly, p.dealOnly, p.sort]);
 
   const typeCounts = useMemo(() => {
     const m = new Map<string, number>(); let all = 0;
     for (const c of p.clients) { if (!matches(c, 'type')) continue; all++; m.set(c.type, (m.get(c.type) ?? 0) + 1); }
     return { all, m };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.clients, p.search, p.source, p.tag, p.spec, p.owner, p.needsTouchOnly, p.needsTouchIds, p.heldOnly, p.noInfoOnly, p.campaignOnly, p.dealOnly, p.dealsByClient, p.enrollmentsByClient]);
+  }, [p.clients, p.search, p.source, p.tag, p.spec, p.owner, p.needsTouchOnly, p.needsTouchIds, p.heldOnly, p.noInfoOnly, p.mailOnly, p.campaignOnly, p.dealOnly, p.dealsByClient, p.enrollmentsByClient]);
 
   const counts = useMemo(() => ({
     touch: p.clients.filter(c => p.needsTouchIds.has(c.id)).length,
-    noInfo: p.clients.filter(c => !c.email && !c.phone && !c.cell_phone).length,
+    noInfo: p.clients.filter(c => reachOf(c) === 'none').length,
+    mailOnly: p.clients.filter(c => reachOf(c) === 'mail').length,
     campaign: p.clients.filter(c => inCampaign(c.id)).length,
     deal: p.clients.filter(c => hasDeal(c.id)).length,
     held: p.clients.filter(c => c.lead_hold).length,
@@ -160,8 +167,8 @@ export default function ContactsView(p: ContactsViewProps) {
   }, [p.clients]);
 
   const panelCount = (p.source ? 1 : 0) + (p.spec ? 1 : 0) + (p.owner ? 1 : 0) + (p.tag ? 1 : 0);
-  const activeCount = panelCount + (p.type ? 1 : 0) + (p.needsTouchOnly ? 1 : 0) + (p.noInfoOnly ? 1 : 0) + (p.heldOnly ? 1 : 0) + (p.campaignOnly ? 1 : 0) + (p.dealOnly ? 1 : 0) + (p.search.trim() ? 1 : 0);
-  const clearAll = () => { p.setSearch(''); p.setType(''); p.setSource(''); p.setSpec(''); p.setOwner(''); p.setTag(''); p.setNeedsTouchOnly(false); p.setNoInfoOnly(false); p.setHeldOnly(false); p.setCampaignOnly(false); p.setDealOnly(false); };
+  const activeCount = panelCount + (p.type ? 1 : 0) + (p.needsTouchOnly ? 1 : 0) + (p.noInfoOnly ? 1 : 0) + (p.mailOnly ? 1 : 0) + (p.heldOnly ? 1 : 0) + (p.campaignOnly ? 1 : 0) + (p.dealOnly ? 1 : 0) + (p.search.trim() ? 1 : 0);
+  const clearAll = () => { p.setSearch(''); p.setType(''); p.setSource(''); p.setSpec(''); p.setOwner(''); p.setTag(''); p.setNeedsTouchOnly(false); p.setNoInfoOnly(false); p.setMailOnly(false); p.setHeldOnly(false); p.setCampaignOnly(false); p.setDealOnly(false); };
 
   const chip = (on: boolean, dim = false): React.CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, whiteSpace: 'nowrap', padding: '0 14px', minHeight: isMobile ? 44 : 34, borderRadius: 999,
@@ -307,7 +314,8 @@ export default function ContactsView(p: ContactsViewProps) {
             ⚙ Filters{panelCount > 0 && <span style={{ background: '#fff', color: '#a06a12', borderRadius: 999, padding: '0 7px', fontSize: 11.5, fontWeight: 800 }}>{panelCount}</span>}
           </button>
           <button onClick={() => p.setNeedsTouchOnly(!p.needsTouchOnly)} aria-pressed={p.needsTouchOnly} style={chip(p.needsTouchOnly)} title="Open deals quiet for 2+ weeks, overdue tasks, and new leads nobody has contacted">Needs a touch {n(counts.touch, p.needsTouchOnly)}</button>
-          <button onClick={() => p.setNoInfoOnly(!p.noInfoOnly)} aria-pressed={p.noInfoOnly} style={chip(p.noInfoOnly)} title="No email and no phone number">📵 No email / phone {n(counts.noInfo, p.noInfoOnly)}</button>
+          <button onClick={() => { p.setNoInfoOnly(!p.noInfoOnly); p.setMailOnly(false); }} aria-pressed={p.noInfoOnly} style={chip(p.noInfoOnly)} title="No email, no phone number and no mailing address">📵 No way to reach {n(counts.noInfo, p.noInfoOnly)}</button>
+          {(counts.mailOnly > 0 || p.mailOnly) && <button onClick={() => { p.setMailOnly(!p.mailOnly); p.setNoInfoOnly(false); }} aria-pressed={p.mailOnly} style={chip(p.mailOnly)} title="A mailing address but no email or phone number, mostly owner companies from county records">✉ Mail only {n(counts.mailOnly, p.mailOnly)}</button>}
           <button onClick={() => p.setCampaignOnly(!p.campaignOnly)} aria-pressed={p.campaignOnly} style={chip(p.campaignOnly)}>📣 In a campaign {n(counts.campaign, p.campaignOnly)}</button>
           <button onClick={() => p.setDealOnly(!p.dealOnly)} aria-pressed={p.dealOnly} style={chip(p.dealOnly)}>💼 Has a deal {n(counts.deal, p.dealOnly)}</button>
           {p.isSuperAdmin && counts.held > 0 && <button onClick={() => p.setHeldOnly(!p.heldOnly)} aria-pressed={p.heldOnly} style={chip(p.heldOnly)} title="New leads only you can see">🔒 Held {n(counts.held, p.heldOnly)}</button>}

@@ -137,7 +137,7 @@ export const CRON_RULES: Record<CronKey, CronRule> = {
   'market-report': {
     real: b => num(b.sent) > 0,
     soft: b => (arr(b.errors).length ? `${s(arr(b.errors).length, 'market report email')} failed to send.` : null),
-    say: b => (b.armed === false ? 'No market report is due today' : `${num(b.sent)} of ${s(num(b.total), 'market report email')} sent`),
+    say: b => (b.armed === false ? 'No market report is due today' : `${num(b.sent)} of ${s(num(b.total), 'market report email')} sent${num(b.held_back) > 0 ? `, ${num(b.held_back)} held back (domain cannot receive email)` : ''}`),
   },
   'listing-alerts': { real: b => num(b.sent) > 0, soft: b => (num(b.failed) > 0 ? `${s(num(b.failed), 'new-listing alert')} failed to send.` : null), say: b => `${s(num(b.sent), 'new-listing alert')} sent` },
   'weekly-digest': { real: b => b.sent === true, say: () => 'Monday lead digest emailed' },

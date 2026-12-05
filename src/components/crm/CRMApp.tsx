@@ -119,6 +119,11 @@ const FormAutofillReview = dynamic(() => import('@/components/crm/FormAutofillRe
 import SiteActivity from '@/components/crm/SiteActivity';
 import { fetchAll } from '@/lib/campaign-engagement';
 import { segmentOf, SEGMENTS, SEGMENT_LABEL, type Segment } from '@/lib/contact-segment';
+import { groupDuplicates, buildMatchIndex, addToMatchIndex, findMatches, MATCH_REASON, type MatchKind, type ContactMatch as DupMatch, type MatchContact } from '@/lib/contact-match';
+import { reachCounts } from '@/lib/contact-reach';
+import { heldBackNow } from '@/lib/campaign-delivery';
+import { AlreadyOnFile, DeliveryCards, DeliveryLine, HeldBackList, ImportReviewWindow, MergeOffNote, type ImportReview } from '@/components/crm/ContactQuality';
+import type { EmailNote } from '@/lib/contact-email-check';
 import { specForForm, type LoiSpec } from '@/lib/loi-spec';
 import { deriveSide } from '@/lib/representation-side';
 import CommissionPanel from '@/components/crm/CommissionPanel';
@@ -163,7 +168,7 @@ interface DealEmail { id: string; deal_id: string | null; client_id?: string | n
 interface DealDoc { id: string; deal_id: string; name: string; storage_path: string; file_size: number; file_type: string; uploaded_by: string; created_at: string; url?: string; }
 interface CalendarEvent { id: string; title: string; description: string | null; location: string | null; start: string | null; end: string | null; allDay: boolean; attendees: { email: string; name: string | null; self: boolean }[]; htmlLink: string | null; status: string; }
 interface CRMActivity { id: string; client_id: string; agent_id: string; type: 'call' | 'email' | 'meeting' | 'note' | 'deal_update'; note: string; created_at: string; tagged_listing_ids?: string[]; }
-interface Campaign { id: string; created_by: string; name: string; description: string; type: 'email' | 'sms'; frequency: 'monthly' | 'quarterly' | 'semi-annual' | 'annual' | 'one-time'; send_date?: string; send_time?: string; send_day_of_month?: number | null; status: 'draft' | 'active' | 'paused' | 'completed'; email_subject?: string; email_body?: string; has_body?: boolean; uses_market_report?: boolean; sms_body?: string; created_at: string; updated_at: string; enrollment_count?: number; last_sent_at?: string | null; sender_agent_id?: string | null; project_id?: string | null; hold_risky_addresses?: boolean; send_count?: number; open_rate?: number | null; click_count?: number; click_rate?: number | null; engaged_count?: number; responded_count?: number; to_call_count?: number; scanner_clickers?: number; is_tenant_notice?: boolean; send_as_sender?: boolean | null; listing_id?: string | null; }
+interface Campaign { bounce_count?: number | null; bounce_rate?: number | null; held_count?: number; id: string; created_by: string; name: string; description: string; type: 'email' | 'sms'; frequency: 'monthly' | 'quarterly' | 'semi-annual' | 'annual' | 'one-time'; send_date?: string; send_time?: string; send_day_of_month?: number | null; status: 'draft' | 'active' | 'paused' | 'completed'; email_subject?: string; email_body?: string; has_body?: boolean; uses_market_report?: boolean; sms_body?: string; created_at: string; updated_at: string; enrollment_count?: number; last_sent_at?: string | null; sender_agent_id?: string | null; project_id?: string | null; hold_risky_addresses?: boolean; send_count?: number; open_rate?: number | null; click_count?: number; click_rate?: number | null; engaged_count?: number; responded_count?: number; to_call_count?: number; scanner_clickers?: number; is_tenant_notice?: boolean; send_as_sender?: boolean | null; listing_id?: string | null; }
 interface CampaignEnrollment { id: string; campaign_id: string; client_id: string; enrolled_at: string; next_send_at: string | null; active: boolean; client?: Client; }
 /**
  * History order for a campaign.
@@ -1116,8 +1121,9 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.contact) { showToast(j.error || 'Could not add that contact'); return null; }
-      setClients(prev => [j.contact, ...prev]);
-      showToast(`Added ${name.trim()} to contacts ✓`);
+      // The server returns the card already on file (existing: true) instead of adding a second one.
+      setClients(prev => (prev.some(c => c.id === j.contact.id) ? prev : [j.contact, ...prev]));
+      showToast(j.existing ? `${name.trim()} is already in contacts: using the card on file ✓` : `Added ${name.trim()} to contacts ✓`);
       return j.contact;
     } catch { showToast('Could not add that contact'); return null; }
   }, [session?.access_token]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1190,7 +1196,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [showAddClient, setShowAddClient] = useState(false);
   // Merge-duplicates tool: clusters detected from the loaded contacts + which survives.
   const [showMergeModal, setShowMergeModal] = useState(false);
-  const [mergeClusters, setMergeClusters] = useState<{ key: string; kind: 'email' | 'name'; members: Client[]; survivorId: string }[]>([]);
+  const [mergeClusters, setMergeClusters] = useState<{ key: string; kind: MatchKind; strong: boolean; members: Client[]; survivorId: string }[]>([]);
   const [mergeBusy, setMergeBusy] = useState<string | null>(null);
   const [showInvite, setShowInvite] = useState(false);
   const [editClient, setEditClient] = useState<Client | null>(null);
@@ -1716,6 +1722,14 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [heldOnly, setHeldOnly] = useState(false);
   // Contacts with no email and no phone of any kind (set from the Dashboard card or the Contacts tile).
   const [noInfoOnly, setNoInfoOnly] = useState(false);
+  const [mailOnly, setMailOnly] = useState(false);
+  // Add contact: people already on file who look like the one being added (src/lib/contact-match.ts). null = not checked yet.
+  const [addDupes, setAddDupes] = useState<DupMatch<Client>[] | null>(null);
+  // The note under an email box (typo, placeholder, a domain that cannot receive email). Advice only, never blocks.
+  const [emailNote, setEmailNote] = useState<{ email: string; note: EmailNote } | null>(null);
+  // After a spreadsheet import: rows held out because they look like someone already on file, and emails that look mistyped.
+  const [importReview, setImportReview] = useState<ImportReview | null>(null);
+  const [releasedIds, setReleasedIds] = useState<Set<string>>(new Set());   // "campaign:contact" released in this sitting, waiting for the next send run
   const needsTouchIds = useMemo(() => {
     const now = Date.now(), DAY = 24 * 60 * 60 * 1000;
     const touched = new Map<string, number | null>();
@@ -1955,7 +1969,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const phonePages = (): PhonePage[] => [
     { id: 'dashboard', label: 'Home', ico: 'home', on: page === 'dashboard', go: () => setPage('dashboard') },
     { id: 'tasks', label: 'Tasks', ico: 'check', on: page === 'tasks', badge: overdueMine(tasks, profile?.id), go: () => { setPage('tasks'); setTasksSubTab('tasks'); loadTasks(); loadProfiles(); } },
-    { id: 'contacts', label: 'Contacts', ico: 'users', on: page === 'contacts', go: () => { setPage('contacts'); setNoInfoOnly(false); loadClients(); loadSmartLists(); } },
+    { id: 'contacts', label: 'Contacts', ico: 'users', on: page === 'contacts', go: () => { setPage('contacts'); setNoInfoOnly(false); setMailOnly(false); loadClients(); loadSmartLists(); } },
     { id: 'deals', label: 'Deals', ico: 'deals', on: page === 'deals', go: () => { setPage('deals'); setFilter(''); } },
     { id: 'emails', label: 'Email', ico: 'mail', on: page === 'emails', badge: emailBadge, go: () => { setPage('emails'); setEmailsTab('inbox'); } },
     { id: 'calls', label: 'Calls', ico: 'phone', on: page === 'calls', go: () => { setPage('calls'); if (!clients.length) loadClients(); } },
@@ -2116,6 +2130,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   }, [clients]);
   // New client form
   const [nc, setNc] = useState({ first_name: '', last_name: '', business_name: '', email: '', phone: '', cell_phone: '', address: '', city: '', state: '', zip: '', brokerage: '', license: '', budget: '', size_range: '', asset_types: [] as string[], type: 'Buyer' as Client['type'], tags: [] as string[], lead_source: '', notes: '', lease_expiration_date: '', lxp_follow_up_days: null as number | null, birthday: '' });
+  // A changed name, company, phone or email means the "already on file" warning no longer describes what is typed.
+  useEffect(() => { setAddDupes(null); }, [nc.first_name, nc.last_name, nc.business_name, nc.email, nc.phone, nc.cell_phone]);
   // Invite form
   const [inv, setInv] = useState({ email: '', first_name: '', last_name: '', phone: '', license: '' });
   // New email form
@@ -3041,7 +3057,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, profile?.id, profile?.role, profiles.length]);
   useEffect(() => { setContactRenderLimit(CONTACT_WINDOW); },
-    [contactTypeFilter, contactSourceFilter, contactTagFilter, contactSpecFilter, contactOwnerFilter, contactSort, needsTouchOnly, noInfoOnly, page]);
+    [contactTypeFilter, contactSourceFilter, contactTagFilter, contactSpecFilter, contactOwnerFilter, contactSort, needsTouchOnly, noInfoOnly, mailOnly, page]);
   useEffect(() => { setFollowUpLimit(100); }, [followUpDays, followUpTypeFilter]);
 
   // Load campaign enrollments for the Campaigns column whenever the contacts page is shown.
@@ -3078,9 +3094,29 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   }
 
   // ── Client CRUD ───────────────────────────────────────────────────────────────
-  async function createClient() {
+  // The note under an email box. Asks the server (format, common typos, and a free lookup of whether the domain can
+  // receive email at all). Advice only: a failed or slow check simply shows nothing.
+  async function checkEmailNote(email: string) {
+    const e = email.trim();
+    if (!e) { setEmailNote(null); return; }
+    try {
+      const r = await fetch('/api/crm/email-check', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) }, body: JSON.stringify({ email: e }) });
+      const note = r.ok ? ((await r.json()).notes?.[e] as EmailNote | undefined) : undefined;
+      setEmailNote(note ? { email: e, note } : null);
+    } catch { /* advice only */ }
+  }
+
+  async function createClient(addAnyway = false) {
     if (!nc.first_name.trim()) { showToast('First name required.'); return; }
     if (nc.lease_expiration_date && !nc.lxp_follow_up_days) { showToast('Please select a contact window (90/120/180/360d) for the LXP date.'); return; }
+    // Already on file? Same email, same name and company, or same name and phone (strong); same name alone (possible).
+    // The person can open the card on file instead, or add anyway when it really is someone else. Only this workspace.
+    if (!addAnyway) {
+      const pool = clients.filter(c => !c.business_unit || c.business_unit === businessUnit);
+      const hits = findMatches(nc, buildMatchIndex(pool)).slice(0, 5);
+      if (hits.length) { setAddDupes(hits); return; }
+    }
+    setAddDupes(null);
     setSaving(true);
     // Duplicate email check — only when an email is provided
     if (nc.email.trim()) {
@@ -3198,40 +3234,17 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       showToast(`Contacts are still loading (${clients.length}${contactsTotal ? ` of ${contactsTotal}` : ''}) — give it a moment and try again.`);
       return;
     }
-    const emailNorm = (e: unknown) => String(e ?? '').toLowerCase().trim().replace(/,+$/, '');
-    const emailsOf = (c: Client) => [c.email, ...(c.extra_emails ?? [])].map(emailNorm).filter(e => e && e.includes('@'));
-    const nameKey = (c: Client) => {
-      const fn = (c.first_name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const ln = (c.last_name ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      return fn && ln && (fn + ln).length > 4 ? `${fn}|${ln}` : '';
-    };
-    const score = (c: Client) => (emailsOf(c).length ? 100 : 0)
+    // Which card to keep by default: the one with an email, then the fuller, more recently used one. The person can change it.
+    const score = (c: Client) => (c.email || (c.extra_emails ?? []).length ? 100 : 0)
       + ['phone', 'cell_phone', 'business_name', 'address', 'notes'].filter(f => String((c as unknown as Record<string, unknown>)[f] ?? '').trim()).length
       + (c.tags?.length ?? 0) * 0.1 + (c.last_touched_at ? 5 : 0);
-    const byEmail: Record<string, Client[]> = {};
-    const byName: Record<string, Client[]> = {};
-    for (const c of clients) {
-      for (const e of emailsOf(c)) (byEmail[e] ??= []).push(c);
-      const k = nameKey(c);
-      if (k) (byName[k] ??= []).push(c);
-    }
-    const out: typeof mergeClusters = [];
-    const seen = new Set<string>();
-    const add = (members: Client[], kind: 'email' | 'name') => {
-      const ids = [...new Set(members.map(m => m.id))];
-      if (ids.length < 2) return;
-      const key = ids.slice().sort().join(',');
-      if (seen.has(key)) return;
-      seen.add(key);
-      const uniqueMembers = ids.map(id => members.find(m => m.id === id)!);
-      const nm = `${uniqueMembers[0].first_name} ${uniqueMembers[0].last_name}`;
-      if (/^\s*(not available|unknown|n\/a)\s*$/i.test(nm.trim())) return;
-      const survivor = [...uniqueMembers].sort((a, b) => score(b) - score(a))[0];
-      out.push({ key, kind, members: uniqueMembers, survivorId: survivor.id });
-    };
-    for (const arr of Object.values(byEmail)) add(arr, 'email');
-    for (const arr of Object.values(byName)) add(arr, 'name');
-    out.sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'email' ? -1 : 1));
+    // The matching rules live in src/lib/contact-match.ts (shared with Add contact, the import and the contact picker).
+    // Only cards of this workspace are compared, so a merge can never be offered across workspaces.
+    const pool = clients.filter(c => !c.business_unit || c.business_unit === businessUnit);
+    const out: typeof mergeClusters = groupDuplicates(pool).map(g => ({
+      key: g.key, kind: g.kind, strong: g.strong, members: g.members,
+      survivorId: [...g.members].sort((x, y) => score(y) - score(x))[0].id,
+    }));
     setMergeClusters(out);
     setShowMergeModal(true);
   }
@@ -4685,15 +4698,19 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         : XLSX.read(await file.arrayBuffer(), { type: 'array' });
       const ws = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json<Record<string, string>>(ws);
-      let added = 0, errors = 0, dupes = 0;
+      let added = 0, errors = 0, dupes = 0, sameName = 0;
 
-      // Pre-fetch all existing emails in this business unit for fast dupe checking
+      // Everyone already on file in this workspace, indexed for "is this the same contact?" (src/lib/contact-match.ts).
+      // The same email is skipped, as before. The same name and company, or the same name and phone, is held out and shown
+      // afterwards with "Add these anyway". Rows of one file are checked against each other too.
       // (paged — a bare select stops at 1000 rows, which left ~70% of existing contacts invisible to the dupe check)
-      const existingContacts = await fetchAll<{ email: string | null }>((a, b) => supabase
-        .from('crm_clients').select('email').eq('business_unit', businessUnit).order('id').range(a, b));
-      const existingEmails = new Set(
-        (existingContacts ?? []).map(c => (c.email ?? '').toLowerCase().trim()).filter(Boolean)
-      );
+      const existingContacts = await fetchAll<MatchContact & { id: string }>((a, b) => supabase
+        .from('crm_clients').select('id, first_name, last_name, email, extra_emails, phone, cell_phone, business_name, brokerage, zip').eq('business_unit', businessUnit).order('id').range(a, b));
+      const matchIndex = buildMatchIndex<MatchContact & { id: string }>(existingContacts ?? []);
+      const heldRows: ImportReview['held'] = [];
+      const importedEmails: { label: string; email: string }[] = [];
+      const nameOf = (m: MatchContact) => `${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() || m.business_name || '(no name)';
+      const withCo = (m: MatchContact) => `${nameOf(m)}${m.business_name && nameOf(m) !== m.business_name ? ` · ${m.business_name}` : ''}`;
 
       for (const row of rows) {
         const first_name = (row['first_name'] ?? row['First Name'] ?? row['firstname'] ?? '').toString().trim();
@@ -4719,15 +4736,34 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         const rawTags = (row['tags'] ?? row['Tags'] ?? '').toString();
         const tags = rawTags ? rawTags.split(',').map(s => s.trim()).filter(Boolean) : [];
         if (!first_name) { errors++; continue; }
-        // Skip duplicates — match by email (case-insensitive)
-        if (email && existingEmails.has(email.toLowerCase())) { dupes++; continue; }
-        const { error } = await supabase.from('crm_clients').insert([{
-          first_name, last_name, business_name, email, phone, cell_phone, address, city, state, zip, type, brokerage, license, notes, lead_source, asset_types, tags, agent_id: profile!.id, business_unit: businessUnit,
-        }]);
-        if (error) { errors++; } else { added++; if (email) existingEmails.add(email.toLowerCase()); }
+        const record = { first_name, last_name, business_name, email, phone, cell_phone, address, city, state, zip, type, brokerage, license, notes, lead_source, asset_types, tags, agent_id: profile!.id, business_unit: businessUnit };
+        const hit = findMatches(record, matchIndex)[0];
+        // Same email as a card on file (or an earlier row of this file): skipped, as before.
+        if (hit?.kind === 'email') { dupes++; continue; }
+        // Same name and company, or same name and phone: probably the same person. Held out, not dropped.
+        if (hit?.strong) { heldRows.push({ record, label: withCo(record), matched: withCo(hit.contact), why: MATCH_REASON[hit.kind] }); continue; }
+        if (hit?.kind === 'name') sameName++;   // a shared name alone is common in a broker list: imported, and counted
+        const { error } = await supabase.from('crm_clients').insert([record]);
+        if (error) { errors++; } else {
+          added++;
+          addToMatchIndex(matchIndex, { ...record, id: `import-row-${added}` });
+          if (email) importedEmails.push({ label: nameOf(record), email });
+        }
       }
+      // Imported emails that look mistyped, or sit at a domain that cannot receive email. Advice only: the contacts were
+      // imported as written. A failed or slow check just shows nothing.
+      const emailNotes: ImportReview['emailNotes'] = [];
+      try {
+        for (let i = 0; i < importedEmails.length && i < 1500; i += 300) {
+          const batch = importedEmails.slice(i, i + 300);
+          const r = await fetch('/api/crm/email-check', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) }, body: JSON.stringify({ emails: batch.map(x => x.email) }) });
+          const notes = (r.ok ? (await r.json()).notes ?? {} : {}) as Record<string, EmailNote>;
+          for (const x of batch) if (notes[x.email]) emailNotes.push({ label: x.label, email: x.email, text: notes[x.email].text });
+        }
+      } catch { /* advice only */ }
       await loadClients(profile!, 0, true);
-      showToast(`Imported ${added} contact${added !== 1 ? 's' : ''}${dupes > 0 ? ` · ${dupes} duplicate${dupes !== 1 ? 's' : ''} skipped` : ''}${errors > 0 ? ` · ${errors} error${errors !== 1 ? 's' : ''}` : ''}`);
+      showToast(`Imported ${added} contact${added !== 1 ? 's' : ''}${dupes > 0 ? ` · ${dupes} with an email already on file skipped` : ''}${heldRows.length > 0 ? ` · ${heldRows.length} held out as possible repeats` : ''}${errors > 0 ? ` · ${errors} error${errors !== 1 ? 's' : ''}` : ''}`);
+      if (heldRows.length || emailNotes.length) setImportReview({ held: heldRows, emailNotes, sameName });
     } catch (err) {
       showToast('Import failed — check file format');
       console.error(err);
@@ -4758,7 +4794,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         address: '', city: '', state: '', zip: '', brokerage: nc.brokerage || '', license: '', budget: '', size_range: '', asset_types: [],
         type: (nc.type || 'Buyer'), tags: [], lead_source: 'Deal', notes: '', created_at: new Date().toISOString(),
       } as Client;
-      setClients(prev => [newClient, ...prev]);
+      setClients(prev => (prev.some(c => c.id === nc.id) ? prev : [newClient, ...prev]));   // an existing card is returned, not added twice
+      if (j.existing) showToast('That person is already in contacts: using the card on file ✓');
       setNd(prev => ({ ...prev, client_id: nc.id, client: `${nc.first_name ?? ''} ${nc.last_name ?? ''}`.trim(), client_email: nc.email || '', client_phone: nc.phone || '' }));
       setNdNewClient({ show: false, name: '', email: '', phone: '', saving: false });
     } catch { showToast('Could not create the client.'); setNdNewClient(s => ({ ...s, saving: false })); }
@@ -5622,6 +5659,22 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   useEffect(() => {
     if (actionPlanTab === 'history' && activeActionPlan?.id) loadPlanSends(activeActionPlan.id);
   }, [actionPlanTab, activeActionPlan?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // "Address is good, send" on a held-back recipient. Nothing is sent from here: the server tags the contact "Email OK",
+  // puts the person back in line, and the scheduled sender mails them on its next run (POST /api/campaigns/[id]/release-held).
+  async function releaseHeld(campaignId: string, clientId: string) {
+    try {
+      const r = await fetch(`/api/campaigns/${campaignId}/release-held`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session!.access_token}` }, body: JSON.stringify({ clientIds: [clientId] }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) showToast(j.error ?? 'Could not release that address');
+      else if (!j.released) showToast(`Not released: ${j.refused?.[0]?.why ?? 'it is no longer held back'}`);
+      else {
+        setReleasedIds(prev => new Set(prev).add(`${campaignId}:${clientId}`));
+        showToast('Released. It goes out with the next send run, within about 15 minutes.');
+        loadCampaignEnrollments(campaignId); loadCampaigns();
+      }
+    } catch { showToast('Could not release that address'); }
+  }
 
   async function loadCampaignSends(campaignId: string) {
     // The WHOLE history, not the newest 100: ranking by opens only means something if the top openers are in the list,
@@ -6716,7 +6769,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         </div>
         <div style={{ padding: '14px 12px 4px' }}>
           <div style={{ fontSize: 12.5, letterSpacing: 1.5, textTransform: 'uppercase', color: 'rgba(255,255,255,.55)', padding: '0 8px', marginBottom: 6 }}>People</div>
-          <button className={`crm-nav${page === 'contacts' ? ' active' : ''}`} onClick={() => { setPage('contacts'); setNoInfoOnly(false); loadClients(); loadSmartLists(); }}><Ico n="users" />Contacts <span style={{ marginLeft: 'auto', background: clients.length > 0 ? '#c9922c' : 'rgba(255,255,255,.12)', color: clients.length > 0 ? 'var(--k-111)' : 'rgba(255,255,255,.4)', fontSize: 11, fontWeight: 700, padding: '1px 6px', borderRadius: 10 }}>{clients.length}</span></button>
+          <button className={`crm-nav${page === 'contacts' ? ' active' : ''}`} onClick={() => { setPage('contacts'); setNoInfoOnly(false); setMailOnly(false); loadClients(); loadSmartLists(); }}><Ico n="users" />Contacts <span style={{ marginLeft: 'auto', background: clients.length > 0 ? '#c9922c' : 'rgba(255,255,255,.12)', color: clients.length > 0 ? 'var(--k-111)' : 'rgba(255,255,255,.4)', fontSize: 11, fontWeight: 700, padding: '1px 6px', borderRadius: 10 }}>{clients.length}</span></button>
           {isAdmin && <button className={`crm-nav${page === 'agents' ? ' active' : ''}`} onClick={() => { setPage('agents'); loadProfiles(); loadActivityReport(activityReportDays); }}><Ico n="briefcase" />Broker / Agents</button>}
         </div>
         <div style={{ padding: '14px 12px 4px' }}>
@@ -7247,9 +7300,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 const monthBuckets = Array.from({ length: 7 }, (_, i) => { const m = new Date(); m.setDate(1); m.setMonth(m.getMonth() + i); return { y: m.getFullYear(), mo: m.getMonth(), label: m.toLocaleDateString('en-US', { month: 'short' }), n: 0, soon: i < 3 }; });
                 for (const x of leaseNext) { const ld = new Date(String(x.c.lease_expiration_date).slice(0, 10) + 'T00:00:00'); const bk = monthBuckets.find(m2 => m2.y === ld.getFullYear() && m2.mo === ld.getMonth()); if (bk) bk.n += 1; }
                 const maxMonth = Math.max(1, ...monthBuckets.map(m2 => m2.n));
-                const noInfoRows = clients.filter(c => !c.email && !c.phone && !c.cell_phone);
-                const noContactInfo = noInfoRows.length;
-                const noInfoOwners = noInfoRows.filter(c => (c.tags ?? []).includes('Property Owner')).length;
+                // src/lib/contact-reach.ts: mail-only cards (a mailing address, no email or phone) are their own group, so
+                // "no way to reach" is the real gap and not mostly owner companies from county records.
+                const reach = reachCounts(clients);
+                const noContactInfo = reach.none;
+                const mailOnlyCount = reach.mail;
                 const kpis = (
                   <div className="dk-kpis">
                     <button className="dk-kpi" onClick={() => setPage('deals')}>
@@ -7276,10 +7331,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <span className="v">{lease90.length}</span>
                       <span className="s">{lease90.length ? `Next: ${lease90[0].c.business_name || `${lease90[0].c.first_name} ${lease90[0].c.last_name}`.trim()}, ${new Date(String(lease90[0].c.lease_expiration_date).slice(0, 10) + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : 'None in the next 90 days'}</span>
                     </div>
-                    <button className="dk-kpi" onClick={() => { setPage('contacts'); loadClients(); loadSmartLists(); setNoInfoOnly(noContactInfo > 0); }}>
+                    <button className="dk-kpi" onClick={() => { setPage('contacts'); loadClients(); loadSmartLists(); setMailOnly(false); setNoInfoOnly(noContactInfo > 0); }}>
                       <span className="l">Contacts</span>
                       <span className="v">{clients.length.toLocaleString()}</span>
-                      <span className="s">{noContactInfo > 0 ? `${noContactInfo.toLocaleString()} have no email or phone${noInfoOwners > 0 ? ` (${noInfoOwners.toLocaleString()} are county owners)` : ''} — tap to see` : 'All have contact details'}</span>
+                      <span className="s">{noContactInfo > 0 ? `${noContactInfo.toLocaleString()} have no way to reach them${mailOnlyCount > 0 ? ` · ${mailOnlyCount.toLocaleString()} more are mail only` : ''} — tap to see` : mailOnlyCount > 0 ? `All can be reached · ${mailOnlyCount.toLocaleString()} are mail only` : 'All have contact details'}</span>
                     </button>
                   </div>
                 );
@@ -8031,6 +8086,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     tag={contactTagFilter} setTag={setContactTagFilter}
                     needsTouchOnly={needsTouchOnly} setNeedsTouchOnly={setNeedsTouchOnly} needsTouchIds={needsTouchIds}
                     noInfoOnly={noInfoOnly} setNoInfoOnly={setNoInfoOnly}
+                    mailOnly={mailOnly} setMailOnly={setMailOnly}
                     heldOnly={heldOnly} setHeldOnly={setHeldOnly}
                     campaignOnly={contactCampaignOnly} setCampaignOnly={setContactCampaignOnly}
                     dealOnly={contactDealOnly} setDealOnly={setContactDealOnly}
@@ -10215,6 +10271,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                               <div style={{ fontSize: (camp.engaged_count ?? 0) > 0 ? 11 : 12, color: 'var(--k-6b7280)', marginTop: (camp.engaged_count ?? 0) > 0 ? 3 : 0, whiteSpace: 'nowrap' }}>{sent} sent → {camp.engaged_count ?? 0} engaged</div>
                               {/* Zack 2026-10-30: make sure the open rate shows. Colored like Action Plans' rate (green 40%+, gold 20%+, red below). */}
                               {camp.open_rate != null && <div title="Apple Mail opens every email it delivers, so opens overstate real reads" style={{ fontSize: 12.5, fontWeight: 700, marginTop: 2, color: camp.open_rate >= 40 ? 'var(--k-16a34a)' : camp.open_rate >= 20 ? '#c9922c' : '#ef4444', whiteSpace: 'nowrap' }}>{camp.open_rate}% opened{camp.click_rate != null ? <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> · {camp.click_rate}% clicked</span> : ''}</div>}
+                              {/* Delivery health (src/lib/campaign-delivery.ts): who bounced, and who the sender held back instead of mailing. */}
+                              <DeliveryLine bounced={camp.bounce_count} rate={camp.bounce_rate} held={camp.held_count} />
                             </div>
                           ) : (
                             <div style={{ fontSize: 12, color: '#c4c4c4' }}>Not sent yet</div>
@@ -10852,8 +10910,17 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         const allUnenrollChecked = activeEnrollments.length > 0 && selectedUnenrollIds.length === activeEnrollments.length;
                         // What actually happened to each recipient (not everyone enrolled gets an email: unsubscribed, held-back risky addresses, failures).
                         const sendStatus = new Map(campaignSends.filter(x => x.campaign_id === activeCampaign.id).map(x => [x.client_id, x.status] as const));
+                        // Held back right now: the newest send was a hold (campaignSends is newest first). src/lib/campaign-delivery.ts
+                        const heldNow = heldBackNow(campaignSends.filter(x => x.campaign_id === activeCampaign.id));
+                        const heldIds = new Set(heldNow.map(x => x.client_id));
                         return (
                           <>
+                            <HeldBackList
+                              people={heldNow.map(h => { const hc = clients.find(x => x.id === h.client_id); return { clientId: h.client_id, name: hc ? ([hc.first_name, hc.last_name].filter(Boolean).join(' ') || hc.business_name || hc.email || 'Contact') : 'Contact', email: hc?.email, note: h.error_message }; })}
+                              canRelease={isSuperAdmin}
+                              released={new Set([...releasedIds].filter(k => k.startsWith(`${activeCampaign.id}:`)).map(k => k.slice(activeCampaign.id.length + 1)))}
+                              onRelease={cid => releaseHeld(activeCampaign.id, cid)}
+                            />
                             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
                               <div style={{ fontSize: 12, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600 }}>
                                 {isCompleted ? `All Recipients (${visibleEnrollments.length})` : `Enrolled (${activeEnrollments.length})`}
@@ -10904,7 +10971,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                               const st = sendStatus.get(en.client_id);
                                               return st === 'sent' ? <span style={{ color: 'var(--k-16a34a)', fontWeight: 600 }}>✓ Sent</span>
                                                 : st === 'failed' ? <span style={{ color: 'var(--k-dc2626)', fontWeight: 600 }}>✕ Failed to send</span>
-                                                : st === 'skipped' ? <span style={{ color: 'var(--k-b45309)', fontWeight: 600 }}>— Skipped</span>
+                                                : st === 'skipped' ? <span style={{ color: 'var(--k-b45309)', fontWeight: 600 }}>{heldIds.has(en.client_id) ? '— Held back (not mailed)' : '— Skipped'}</span>
                                                 : <span style={{ color: 'var(--k-9ca3af)', fontWeight: 600 }}>Not sent (held back or unsubscribed)</span>;
                                             })()
                                           : <span style={{ color: 'var(--k-16a34a)', fontWeight: 600 }}>✓ Enrolled{en.next_send_at ? ` · Sends ${new Date(en.next_send_at).toLocaleDateString()}` : ' · Sends on activation'}</span>
@@ -10936,6 +11003,9 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         const openedCount = sentEmails.filter(s => s.opened_at).length;
                         const trackedCount = sentEmails.filter(s => s.tracking_id).length;
                         const failedCount = campaignSends.filter(s => s.status === 'failed').length;
+                        const heldCount = heldBackNow(campaignSends).length;
+                        const bouncedCount = activeCampaign?.bounce_count ?? 0;
+                        const bounceRate = activeCampaign?.bounce_rate ?? null;
                         const openRate = trackedCount > 0 ? Math.round((openedCount / trackedCount) * 100) : null;
                         return (
                           <div>
@@ -10975,6 +11045,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                   <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Unopened</div>
                                   <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-6b7280)' }}>{trackedCount - openedCount}</div>
                                 </div>
+                                {/* Delivery health: who bounced (the sender pauses a campaign at 8%) and who was held back instead of mailed */}
+                                <DeliveryCards bounced={bouncedCount} rate={bounceRate} held={heldCount} onSeeHeld={() => setCampaignTab('enrolled')} />
                                 {failedCount > 0 && (
                                   <div style={{ background: 'var(--k-fff5f5)', border: '1px solid var(--k-fecaca)', borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
                                     <div style={{ fontSize: 11, color: '#ef4444', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Failed</div>
@@ -11392,13 +11464,13 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       {/* Bounce protection — hold risky, never-proven addresses (guessed-style, or at a domain that has bounced). */}
                       {newCampaign.type === 'email' && (
                         <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, marginTop: 14, cursor: 'pointer' }}>
-                          <input type="checkbox" checked={!!newCampaign.hold_risky_addresses}
+                          <input type="checkbox" checked={newCampaign.hold_risky_addresses !== false}
                             onChange={e => setNewCampaign({ ...newCampaign, hold_risky_addresses: e.target.checked })}
                             style={{ marginTop: 3, accentColor: '#c9922c', width: 16, height: 16, flexShrink: 0 }} />
                           <span>
                             <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--k-111)' }}>Hold risky addresses (recommended for broker &amp; cold lists)</span>
                             <span style={{ display: 'block', fontSize: 12, color: 'var(--k-9ca3af)', marginTop: 2, lineHeight: 1.5 }}>
-                              Skips addresses we&apos;ve never delivered to that look guessed (like <code>jsmith@brokerage.com</code>) or sit at a company domain that has bounced before — about 1 in 3 of those bounce, which hurts deliverability. Held contacts aren&apos;t deleted or unsubscribed; they show as &ldquo;Held&rdquo; in the send log. Every campaign also auto-pauses if 8% bounce.
+                              Skips addresses we&apos;ve never delivered to that look guessed (like <code>jsmith@brokerage.com</code>) or sit at a company domain that has bounced before — about 1 in 3 of those bounce, which hurts deliverability. Held contacts aren&apos;t deleted or unsubscribed; they show as &ldquo;Held back&rdquo; on the campaign, where an address you know is good can be released. Every campaign also auto-pauses if 8% bounce.
                             </span>
                           </span>
                         </label>
@@ -13674,7 +13746,12 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 <div className="form-grid-2" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                   <div style={{ gridColumn: '1/-1' }}>
                     <label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Email</label>
-                    <input className="crm-input" type="email" style={{ marginTop: 4 }} placeholder="jane@email.com" value={nc.email} onChange={e => setNc({ ...nc, email: e.target.value })} />
+                    <input className="crm-input" type="email" style={{ marginTop: 4 }} placeholder="jane@email.com" value={nc.email} onChange={e => { setNc({ ...nc, email: e.target.value }); setAddDupes(null); }} onBlur={e => checkEmailNote(e.target.value)} />
+                    {emailNote && emailNote.email === nc.email.trim() && (
+                      <div role="status" style={{ fontSize: 12, marginTop: 4, lineHeight: 1.4, color: emailNote.note.level === 'problem' ? 'var(--k-dc2626)' : 'var(--k-b45309)' }}>
+                        {emailNote.note.text}{emailNote.note.suggestion && <>{' '}<button type="button" onClick={() => { setNc({ ...nc, email: emailNote.note.suggestion! }); setEmailNote(null); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--k-a06a12)', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', font: 'inherit' }}>Use it</button></>}
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Phone</label>
@@ -13919,10 +13996,15 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               </div>
             </div>
 
+            {/* Already on file? (src/lib/contact-match.ts) */}
+            {addDupes && <AlreadyOnFile matches={addDupes} onOpen={c => { setShowAddClient(false); setAddDupes(null); setPage('contacts'); setActiveClient(c); }} />}
+
             {/* Sticky footer */}
             <div style={{ padding: '16px 28px', borderTop: '1px solid var(--k-f0f0f0)', display: 'flex', gap: 10, justifyContent: 'flex-end', background: 'var(--k-fff)', borderRadius: '0 0 12px 12px', flexShrink: 0 }}>
               <button className="crm-btn crm-btn-ghost" onClick={() => setShowAddClient(false)}>Cancel</button>
-              <button className="crm-btn crm-btn-gold" onClick={createClient} disabled={saving}>{saving ? 'Saving…' : 'Add Contact'}</button>
+              {addDupes && addDupes.length > 0 && !addDupes.some(m => m.kind === 'email')
+                ? <button className="crm-btn crm-btn-gold" onClick={() => createClient(true)} disabled={saving}>{saving ? 'Saving…' : 'Add anyway'}</button>
+                : <button className="crm-btn crm-btn-gold" onClick={() => createClient()} disabled={saving || !!addDupes?.some(m => m.kind === 'email')}>{saving ? 'Saving…' : 'Add Contact'}</button>}
             </div>
           </div>
         </div>
@@ -15214,11 +15296,17 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           style={{ marginTop: 0, paddingRight: 60 }}
                           value={ec.email}
                           onChange={e => setEc({ ...ec, email: e.target.value })}
+                          onBlur={e => checkEmailNote(e.target.value)}
                           placeholder="primary@email.com"
                         />
                         <span style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'var(--k-16a34a)', fontWeight: 700, letterSpacing: .5, textTransform: 'uppercase', pointerEvents: 'none' }}>Primary</span>
                       </div>
                     </div>
+                    {emailNote && emailNote.email === ec.email.trim() && (
+                      <div role="status" style={{ fontSize: 12, margin: '4px 0 6px', lineHeight: 1.4, color: emailNote.note.level === 'problem' ? 'var(--k-dc2626)' : 'var(--k-b45309)' }}>
+                        {emailNote.note.text}{emailNote.note.suggestion && <>{' '}<button type="button" onClick={() => { setEc({ ...ec, email: emailNote.note.suggestion! }); setEmailNote(null); }} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--k-a06a12)', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline', font: 'inherit' }}>Use it</button></>}
+                      </div>
+                    )}
 
                     {/* Extra emails */}
                     {ec.extra_emails.map((email, idx) => (
@@ -16082,6 +16170,19 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       })()}
 
       {/* Bulk Enroll in Campaign Modal */}
+      {/* ── After an import: rows held out as possible repeats, and emails that look off ── */}
+      {importReview && (
+        <ImportReviewWindow review={importReview} onClose={() => setImportReview(null)} onAddAnyway={async () => {
+          const rows = importReview.held;
+          setImportReview(r => (r ? { ...r, adding: true } : r));
+          let ok = 0, bad = 0;
+          for (const h of rows) { const { error } = await supabase.from('crm_clients').insert([h.record]); if (error) bad++; else ok++; }
+          await loadClients(profile!, 0, true);
+          showToast(`Added ${ok} contact${ok !== 1 ? 's' : ''}${bad ? ` · ${bad} could not be added` : ''}`);
+          setImportReview(null);
+        }} />
+      )}
+
       {/* ── Merge Duplicates Modal ── */}
       {showMergeModal && (
         <div className="overlay" onClick={e => { if (e.target === e.currentTarget) setShowMergeModal(false); }}>
@@ -16098,22 +16199,23 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--k-6b7280)' }}>
                   <div style={{ fontSize: 40, marginBottom: 10 }}>✨</div>
                   <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--k-111)' }}>No duplicates found</div>
-                  <div style={{ fontSize: 13, marginTop: 4 }}>Every contact looks unique by email and name.</div>
+                  <div style={{ fontSize: 13, marginTop: 4 }}>No two cards share an email, a name and company, or a name and phone number.</div>
                 </div>
               ) : (
                 <>
+                  <MergeOffNote />
                   <p style={{ fontSize: 13, color: 'var(--k-6b7280)', marginTop: 0, marginBottom: 16 }}>
-                    Pick the record to keep in each group. The others merge into it — emails, phones, tags, notes, and any deals, tasks &amp; campaign enrollments all move over — then the duplicates are deleted. Not a real duplicate? Just skip it.
+                    Cards that share an email, a name and company, or a name and phone number are listed first. &ldquo;Possible&rdquo; groups share only a name or a company, so look before deciding. Two people on one office line are never grouped.
                   </p>
                   {mergeClusters.map(cl => (
                     <div key={cl.key} style={{ border: '1px solid var(--k-e5e7eb)', borderRadius: 10, padding: 12, marginBottom: 12, background: 'var(--k-fff)' }}>
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
                         <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{`${cl.members[0].first_name ?? ''} ${cl.members[0].last_name ?? ''}`.trim() || cl.members[0].business_name}</span>
-                          <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 7px', borderRadius: 8, background: cl.kind === 'email' ? 'var(--k-dcfce7)' : 'var(--k-eef2f7)', color: cl.kind === 'email' ? 'var(--k-166534)' : 'var(--k-475569)' }}>{cl.kind === 'email' ? 'same email' : 'same name'}</span>
+                          <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 7px', borderRadius: 8, background: cl.strong ? 'var(--k-dcfce7)' : 'var(--k-eef2f7)', color: cl.strong ? 'var(--k-166534)' : 'var(--k-475569)' }}>{cl.strong ? MATCH_REASON[cl.kind] : `possible: ${MATCH_REASON[cl.kind]}`}</span>
                         </div>
-                        <button className="crm-btn crm-btn-gold crm-btn-sm" disabled={mergeBusy === cl.key} onClick={() => mergeCluster(cl)} style={{ flexShrink: 0, opacity: mergeBusy === cl.key ? 0.6 : 1 }}>
-                          {mergeBusy === cl.key ? 'Merging…' : `Merge ${cl.members.length} →`}
+                        <button className="crm-btn crm-btn-ghost crm-btn-sm" disabled title="Merging is switched off while it is rebuilt" onClick={() => mergeCluster(cl)} style={{ flexShrink: 0, opacity: 0.55, cursor: 'not-allowed' }}>
+                          {mergeBusy === cl.key ? 'Merging…' : 'Merge is off'}
                         </button>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

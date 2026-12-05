@@ -6,6 +6,10 @@
  * On/after that date this emails the CURRENT "Market Report"-tagged commercial contacts (new signups are included automatically),
  * then CLEARS the send date so it never repeats. Idempotent: the date is cleared with a conditional update BEFORE sending.
  * `?dry=1` reports the recipient count without claiming or sending. Auth: CRON_SECRET.
+ *
+ * Same send hygiene as the campaign sender where it applies (2026-12): each email carries a List-Unsubscribe header, and
+ * an address whose domain cannot receive email is held back and logged as such. The "looks guessed" hold is deliberately
+ * NOT applied here: these people asked for the report, so their address was given, not guessed.
  */
 import { withJobLog } from '@/lib/cron-log';
 import { NextRequest, NextResponse } from 'next/server';
@@ -13,6 +17,9 @@ import { Resend } from 'resend';
 import { safeEqual } from '@/lib/secret-compare';
 import { adminClient } from '@/lib/supabase-admin';
 import { unsubscribeUrlFor } from '@/lib/email-tracking';
+import { deadDomainsOf, domainOfEmail } from '@/lib/email-domain-check';
+import { FREE_MAIL } from '@/lib/email-risk';
+import { heldMessage } from '@/lib/campaign-delivery';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -58,7 +65,11 @@ async function run(req: NextRequest) {
     .select('id, first_name, last_name, business_name, email, unsubscribe_token')
     .eq('business_unit', 'commercial').contains('tags', ['Market Report']).is('unsubscribed_at', null).not('email', 'is', null);
   const list = (recips ?? []).filter((c): c is Recipient => !!c.email && c.email.includes('@'));
-  if (dry) return NextResponse.json({ ok: true, dry: true, armed: true, would_send: list.length, send_date: campaign.send_date, subject: campaign.email_subject });
+  // Free lookup, nothing is sent; an unsure or failed lookup holds nobody back (src/lib/email-domain-check.ts).
+  const deadDomains = await deadDomainsOf(list.map(c => c.email), { skip: FREE_MAIL, budgetMs: 15_000 }).catch(() => new Set<string>());
+  const heldList = list.filter(c => deadDomains.has(domainOfEmail(c.email)));
+  const sendList = list.filter(c => !deadDomains.has(domainOfEmail(c.email)));
+  if (dry) return NextResponse.json({ ok: true, dry: true, armed: true, would_send: sendList.length, would_hold_back: heldList.length, send_date: campaign.send_date, subject: campaign.email_subject });
 
   // Build the mail client BEFORE claiming: a missing key used to throw after the date was cleared, which used up the send with nothing sent.
   const resend = new Resend((process.env.RESEND_API_KEY_COMMERCIAL ?? '').replace(/[\r\n\s]+$/, ''));
@@ -67,34 +78,41 @@ async function run(req: NextRequest) {
   const { data: claimed } = await supabase.from('crm_campaigns').update({ send_date: null }).eq('id', campaign.id).eq('send_date', campaign.send_date).select('id');
   if (!claimed?.length) return NextResponse.json({ ok: true, armed: false, reason: 'already sent / claimed by a concurrent run' });
 
+  // Best-effort send log. crm_campaign_sends.enrollment_id is NOT NULL, so a passive enrollment is created per recipient.
+  const logSend = async (c: Recipient, row: Record<string, unknown>) => {
+    try {
+      const { data: ex } = await supabase.from('crm_campaign_enrollments').select('id').eq('campaign_id', campaign.id).eq('client_id', c.id).limit(1);
+      const enrollmentId = ex?.[0]?.id ?? (await supabase.from('crm_campaign_enrollments').insert([{ campaign_id: campaign.id, client_id: c.id, active: false }]).select('id')).data?.[0]?.id;
+      if (enrollmentId) await supabase.from('crm_campaign_sends').insert([{ campaign_id: campaign.id, client_id: c.id, enrollment_id: enrollmentId, type: 'email', ...row }]);
+    } catch { /* logging never blocks the send */ }
+  };
+
   let sent = 0;
   const errors: { email: string; error: string }[] = [];
-  for (const c of list) {
+  for (const c of sendList) {
     try {
       const html = applyMerge(campaign.email_body || '', c);
       const subject = applyMerge(campaign.email_subject || 'CRECO — Texas Commercial Market Report', c);
-      const result = await resend.emails.send({ from: 'CRECO <noreply@crecotx.com>', to: c.email, subject, html, replyTo: 'zack@crecotx.com' });
+      const result = await resend.emails.send({
+        from: 'CRECO <noreply@crecotx.com>', to: c.email, subject, html, replyTo: 'zack@crecotx.com',
+        headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor('commercial', c.unsubscribe_token ?? '')}>` },
+      });
       // Resend reports a rejected send in `error` instead of throwing; without this check a rejected email was counted as sent.
       if (result.error) throw new Error(result.error.message || 'send rejected');
       sent++;
-      // Best-effort send log. crm_campaign_sends.enrollment_id is NOT NULL, so a passive enrollment is created per recipient.
-      try {
-        const { data: ex } = await supabase.from('crm_campaign_enrollments').select('id').eq('campaign_id', campaign.id).eq('client_id', c.id).limit(1);
-        const enrollmentId = ex?.[0]?.id ?? (await supabase.from('crm_campaign_enrollments').insert([{ campaign_id: campaign.id, client_id: c.id, active: false }]).select('id')).data?.[0]?.id;
-        if (enrollmentId) {
-          await supabase.from('crm_campaign_sends').insert([{ campaign_id: campaign.id, client_id: c.id, enrollment_id: enrollmentId, type: 'email', status: 'sent', subject, provider_id: result.data?.id ?? null }]);
-        }
-      } catch { /* logging never blocks the send */ }
+      await logSend(c, { status: 'sent', subject, provider_id: result.data?.id ?? null });
     } catch (e) {
       errors.push({ email: c.email, error: (e as Error).message?.slice(0, 140) ?? 'send failed' });
     }
   }
+  // Held back, shown as such on the campaign: the domain cannot receive email.
+  for (const c of heldList) await logSend(c, { status: 'skipped', error_message: heldMessage('dead-domain', domainOfEmail(c.email)) });
   // Nobody received anything (every send was rejected): put the date back so the report is not silently used up, and say so.
-  if (sent === 0 && list.length > 0) {
+  if (sent === 0 && sendList.length > 0) {
     await supabase.from('crm_campaigns').update({ send_date: campaign.send_date }).eq('id', campaign.id).is('send_date', null);
-    return NextResponse.json({ ok: false, error: `none of the ${list.length} market report emails could be sent; the send date was put back`, sent: 0, total: list.length, errors: errors.length, sent_for_date: campaign.send_date });
+    return NextResponse.json({ ok: false, error: `none of the ${sendList.length} market report emails could be sent; the send date was put back`, sent: 0, total: list.length, errors: errors.length, sent_for_date: campaign.send_date });
   }
-  return NextResponse.json({ ok: true, sent, total: list.length, errors, sent_for_date: campaign.send_date });
+  return NextResponse.json({ ok: true, sent, held_back: heldList.length, total: list.length, errors, sent_for_date: campaign.send_date });
 }
 
 export const GET = withJobLog('market-report', run);
