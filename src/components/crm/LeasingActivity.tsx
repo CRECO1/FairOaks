@@ -50,6 +50,7 @@ export default function LeasingActivity({ listingId, authToken, isAdmin, onToast
     setDraftBusy(false);
     if (!j) { onToast?.('Could not make the draft'); return; }
     if (j.ok === false) { onToast?.('Nothing to report yet for this property'); return; }
+    if (j.kept) { onToast?.('This week\u2019s owner update is already in your Drafts and you have opened or changed it, so it was left as it is. To build it fresh, discard that draft first. Nothing was sent.'); return; }
     onToast?.(j.recipients ? `Owner update saved to your Drafts (Emails → Drafts) for ${j.to}. Nothing was sent.` : 'Owner update saved to your Drafts, addressed to YOU to forward, because no landlord email is linked to this property yet. Nothing was sent.');
   };
   const [mk, setMk] = useState<Mk | null>(null);

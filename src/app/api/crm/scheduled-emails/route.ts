@@ -3,6 +3,7 @@ import { getCrmContext, unauthorized, dbError } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
 import { sendScheduledRow } from '@/lib/scheduled-emails';
 import { resolveSignature, withBodyStyle, withSignature } from '@/lib/agent-signature';
+import { findRepeat, mailboxOf, repeatAnswer } from '@/lib/send-repeat';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -11,7 +12,7 @@ export const maxDuration = 60;
 // GET                          → { items: [...] }  pending + failed ones
 // GET ?id=<id>                 → { preview } the email as the recipient gets it (body style + signature; the open-tracking pixel is never included), for the Preview button
 // POST { send_at, payload }    → schedule (payload = what Compose would POST to /api/gmail/send)
-// PATCH { id, action: 'cancel' | 'send_now' | 'reschedule', send_at? }
+// PATCH { id, action: 'cancel' | 'send_now' | 'reschedule', send_at? }   send_now answers 409 { repeat } when someone already got it; send again with confirmRepeat: repeat.token
 // PATCH { id, action: 'edit', to?, cc?, subject?, body? } → change what a still-waiting email says (signature is added at send time, so body is the text without it)
 const MAX_PENDING = 50;
 const MAX_PAYLOAD = 400_000; // characters of JSON — scheduled mail carries CRM-file references, never uploaded files
@@ -70,7 +71,7 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const ctx = await getCrmContext(req);
   if (!ctx) return unauthorized();
-  const b = await req.json().catch(() => ({})) as { id?: string; action?: string; send_at?: string; to?: string; cc?: string; subject?: string; body?: string };
+  const b = await req.json().catch(() => ({})) as { id?: string; action?: string; send_at?: string; to?: string; cc?: string; subject?: string; body?: string; confirmRepeat?: string };
   if (!b.id || !['cancel', 'send_now', 'reschedule', 'edit'].includes(b.action ?? '')) return NextResponse.json({ error: 'id and action required' }, { status: 400 });
   const db = adminClient();
   const { data: row } = await db.from('crm_scheduled_emails').select('id, user_id, status').eq('id', b.id).maybeSingle();
@@ -102,10 +103,22 @@ export async function PATCH(req: NextRequest) {
     const { data } = await db.from('crm_scheduled_emails').update({ send_at: when.toISOString(), last_error: null }).eq('id', b.id).eq('status', 'pending').select('id').maybeSingle();
     return data ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'It is already sending or was sent.' }, { status: 409 });
   }
-  // send_now: a failed one gets another try; the claim inside makes sure it can only ever go out once.
+  // send_now. First the repeat warning, before anything changes: if one of these people already got nearly this email in the last day,
+  // answer who and when, and send only when the request quotes that earlier email back (the owner pressed "Send again").
+  const confirmRepeat = typeof b.confirmRepeat === 'string' ? b.confirmRepeat : undefined;
+  try {
+    const { data: cur } = await db.from('crm_scheduled_emails').select('payload').eq('id', b.id).maybeSingle();
+    const p = (cur?.payload ?? {}) as { to?: string; cc?: string; bcc?: string; subject?: string; body?: string };
+    const split = (v?: string) => String(v ?? '').split(/[,;]+/).map(x => x.trim()).filter(Boolean);
+    const mailbox = await mailboxOf(ctx.userId);
+    const repeat = mailbox ? await findRepeat(mailbox, { recipients: [...split(p.to), ...split(p.cc), ...split(p.bcc)], subject: String(p.subject ?? ''), bodyHtml: String(p.body ?? '') }) : null;
+    if (repeat && confirmRepeat !== repeat.token) return NextResponse.json(repeatAnswer(repeat), { status: 409 });
+  } catch (e) { console.error('api/crm/scheduled-emails send_now: repeat check failed', e instanceof Error ? e.message : e); /* the send pipeline checks again */ }
+  // A failed one gets another try; the claim inside makes sure it can only ever go out once.
   if (row.status === 'failed') await db.from('crm_scheduled_emails').update({ status: 'pending', attempts: 0, last_error: null }).eq('id', b.id).eq('status', 'failed');
-  const r = await sendScheduledRow(b.id);
+  const r = await sendScheduledRow(b.id, { confirmRepeat });
   if (r.status === 'sent') return NextResponse.json({ ok: true, sent: true });
   if (r.status === 'skipped') return NextResponse.json({ error: 'It is already being sent.' }, { status: 409 });
+  if (r.repeat) return NextResponse.json(repeatAnswer(r.repeat), { status: 409 });
   return NextResponse.json({ error: r.error ?? 'It did not send.', status: r.status }, { status: 502 });
 }

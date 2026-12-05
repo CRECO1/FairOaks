@@ -166,7 +166,7 @@ export async function deliverMatchEmail(db: SupabaseClient, ctx: CrmContext, row
     } else {
       const res = await handleSend(new Request('http://internal/api/gmail/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ userId: ctx.userId, clientId: row.id, to: c.to, subject: c.email.subject, body: c.email.html }) }), ctx);
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) return { ok: false, error: (data as { error?: string }).error || 'Could not send — the agent may need to connect Gmail in Settings.', status: res.status === 401 ? 401 : 502 };
+      if (!res.ok) return { ok: false, error: (data as { error?: string }).error || 'Could not send — the agent may need to connect Gmail in Settings.', status: res.status === 401 ? 401 : res.status === 409 ? 409 : 502 };
     }
   } catch (e) { return { ok: false, error: (e as Error).message || 'Could not send the email.', status: 502 }; }
   await recordMatches(db, row.id, c.results, audience);

@@ -5,6 +5,7 @@ import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import DraftsSection from './DraftsSection';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
+import { checkRepeat, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
 import { loadGmailDraftFiles, reloadGmailDraftFiles, hasGmailSignature, type GmailDraftFiles } from '@/lib/gmail-draft-files';
 import { getDraft, listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts';
 
@@ -144,7 +145,7 @@ export default function ComposeDock(props: {
   const draftKey = request?.resumeKey ?? `dock:${(request?.to ?? 'new').toLowerCase()}${request?.subject ? ':' + request.subject.slice(0, 60) : ''}`;
 
   // Send later: the very same request Send would make, stored and sent by a job when its time comes.
-  async function schedule(sendAtIso: string, label: string) {
+  async function schedule(sendAtIso: string, label: string, opts?: SendOpts) {
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
     if (gmailBlock) { props.notify(gmailBlock); return; }
@@ -165,6 +166,7 @@ export default function ComposeDock(props: {
             ...(request?.threadId ? { threadId: request.threadId, inReplyTo: request.inReplyTo ?? undefined } : {}),
             to: recipients.join(', '), cc, bcc, individual: individual && !bcc.trim(),
             subject, body: fullBody, agentName: props.agentName, ccAgentIds: [], attachments: [], crmAttachments: crmFiles.map(f => ({ kind: f.kind, id: f.id })), followUpDays: followUp || undefined,
+            ...(opts?.confirmRepeat ? { confirmRepeat: opts.confirmRepeat } : {}),
           },
         }),
       });
@@ -189,7 +191,14 @@ export default function ComposeDock(props: {
     try { const r = await fetch(`/api/gmail/drafts?id=${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${props.accessToken}` } }); if (r.ok) window.dispatchEvent(new Event('crm-gmail-drafts-changed')); } catch { /* it stays in Gmail drafts; discard it by hand */ }
   }
 
-  async function send() {
+  // The repeat warning, asked when Send is pressed: the same recipients, subject and text the send below would post.
+  const repeatCheck = () => {
+    const messageHtml = bodyRef.current?.innerHTML ?? '';
+    const sig = gmailId && hasGmailSignature(messageHtml) ? '' : props.signature ?? '';
+    return checkRepeat(props.accessToken, { to: to.split(/[,;]+/).map(s => s.trim()).filter(Boolean).join(', '), cc, bcc, subject, body: sig ? `${messageHtml}${gmailSignatureBlock(sig)}` : messageHtml });
+  };
+
+  async function send(opts?: SendOpts): Promise<SendResult> {
     const gmailDraftId = gmailId;
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
@@ -215,9 +224,11 @@ export default function ComposeDock(props: {
           ...(request?.threadId ? { threadId: request.threadId, inReplyTo: request.inReplyTo ?? undefined } : {}),
           to: recipients.join(', '), cc, bcc, individual: individual && !bcc.trim(),
           subject, body: fullBody, agentName: props.agentName, ccAgentIds: [], attachments: files, crmAttachments: crmFiles.map(f => ({ kind: f.kind, id: f.id })), followUpDays: followUp || undefined,
+          confirmRepeat: opts?.confirmRepeat,
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 409 && json.repeat) return { repeat: json.repeat }; // these people already got it: the composer asks "Send again?"
       if (!res.ok) { props.notify('Send failed: ' + (json.error ?? (res.status === 413 ? 'the attachments are too big for one email (about 3 MB in total) — remove one, or attach it from Deal docs' : res.status))); return; }
       props.notify(json.followUp?.due ? `Message sent · reminder set for ${json.followUp.label}` : 'Message sent');
       if (bodyRef.current) bodyRef.current.innerHTML = '';
@@ -286,7 +297,7 @@ export default function ComposeDock(props: {
           bodyRef={bodyRef} attachments={attachments} setAttachments={setAttachments}
           crmFiles={{ ctx: { email: to.split(/[,;]+/).map(x => x.trim()).filter(Boolean).map(x => x.match(/<([^>]+)>/)?.[1] ?? x)[0], searchable: true }, items: crmFiles, setItems: setCrmFiles }}
           signature={props.signature} onSyncSignature={props.onSyncSignature}
-          sending={sending} onSend={send} onSchedule={schedule}
+          sending={sending} onSend={send} onSchedule={schedule} repeatCheck={repeatCheck} armKey={`${minimized}|${view}|${full}`}
           onDiscard={() => { setOpen(false); setAttachments([]); setCrmFiles([]); }}
         />
       </div>

@@ -19,6 +19,8 @@ import { addDaysYmd, isDone } from '@/lib/tasks-view';
 import { waitingLine, isQuietDeal } from '@/lib/waiting-rules';
 import { readWithRetry } from '@/lib/retry-read';
 import ComposeDock, { type ComposeRequest } from './ComposeDock';
+import PendingSendBar from './PendingSendBar';
+import VersionNotice from './VersionNotice';
 import EmailsSection, { type EmailsTab } from './EmailsSection';
 import type { ContactMatch } from './GmailMailbox';
 import { MessageFrame } from './MessageFrame';
@@ -35,6 +37,7 @@ import { friendlyTitle } from '@/lib/esign-title';
 import { parseAddressList, emailDisplayName, nameBook, threadPeople, snippetOf, bareEmail, isRealName, personLabel } from '@/lib/email-display';
 import { htmlToText } from '@/lib/html-text';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
+import { checkRepeat, repeatDialog, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import { setDraftAuth, syncDrafts, onDraftsChanged, listDrafts, type EmailDraft } from '@/lib/email-drafts';
 import dynamic from 'next/dynamic';
@@ -5103,7 +5106,12 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     setSyncing(false);
   }
 
-  async function sendGmailEmailToContact(client: Client, schedule?: { iso: string; label: string }) {
+  // The repeat warning for the contact-card composer, asked when Send is pressed: the same people, subject and text the send would post.
+  const repeatCheckContact = (client: Client) => checkRepeat(session?.access_token, {
+    to: [client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, subject: composeSubject,
+    body: `${contactComposeBodyRef.current?.innerHTML ?? ''}${profile?.email_signature ? gmailSignatureBlock(profile.email_signature) : ''}`,
+  });
+  async function sendGmailEmailToContact(client: Client, schedule?: { iso: string; label: string }, opts?: SendOpts): Promise<SendResult> {
     if (!composeSubject.trim()) { showToast('Subject is required'); return; }
     if (schedule && composeAttachments.length) { showToast('Files from your computer can’t be scheduled yet — attach from Deal docs, or send now.'); return; }
     setComposeSending(true);
@@ -5128,9 +5136,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       const res = await fetch(schedule ? '/api/crm/scheduled-emails' : '/api/gmail/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session!.access_token}` },
-        body: JSON.stringify(schedule ? { send_at: schedule.iso, payload: sendPayload } : sendPayload),
+        body: JSON.stringify(schedule ? { send_at: schedule.iso, payload: { ...sendPayload, ...(opts?.confirmRepeat ? { confirmRepeat: opts.confirmRepeat } : {}) } } : { ...sendPayload, confirmRepeat: opts?.confirmRepeat }),
       });
       const json = await res.json();
+      if (res.status === 409 && json.repeat) { setComposeSending(false); return { repeat: json.repeat }; } // these people already got it: the composer asks "Send again?"
       if (!res.ok) { showToast('Send failed: ' + (json.error ?? res.status)); }
       else {
         showToast(schedule ? `Scheduled for ${schedule.label} — see it under Emails → Drafts` : json.followUp?.due ? `Email sent · reminder set for ${json.followUp.label}` : 'Email sent');
@@ -5292,18 +5301,26 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     const typed = text.split(/\n{2,}/).map(par => `<p>${esc(par.trim()).replace(/\n/g, '<br>')}</p>`).join('');
     const sig = profile.email_signature ? gmailSignatureBlock(profile.email_signature) : '';
     try {
-      const res = await fetch('/api/gmail/send', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      const token = session.access_token, me = session.user.id, agentName = `${profile.first_name} ${profile.last_name}`;
+      const post = (confirmRepeat?: string) => fetch('/api/gmail/send', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          userId: session.user.id, toName: parseAddressList(e.direction === 'sent' ? m.to : m.from)[0]?.name,
+          userId: me, toName: parseAddressList(e.direction === 'sent' ? m.to : m.from)[0]?.name,
           ...(match ? (match.kind === 'deal' ? { dealId: match.id } : { clientId: match.id }) : { resolveClient: true }),
           threadId, inReplyTo: `${m.refs} ${m.rfcId}`.trim() || undefined,
           to, cc: all ? ra.cc : '', bcc: '', individual: false,
           subject: /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`,
-          body: `${typed}${quotedReplyHtml(e)}${sig}`, agentName: `${profile.first_name} ${profile.last_name}`, ccAgentIds: [], attachments: [], crmAttachments: [],
+          body: `${typed}${quotedReplyHtml(e)}${sig}`, agentName, ccAgentIds: [], attachments: [], crmAttachments: [], confirmRepeat,
         }),
       });
-      const json = await res.json().catch(() => ({}));
+      let res = await post();
+      let json = await res.json().catch(() => ({}));
+      // This person already got this very reply: say so, and send only on a deliberate "Send again".
+      if (res.status === 409 && json.repeat) {
+        if (!(await repeatDialog(json.repeat, { names: nameForEmail }))) return false;
+        res = await post(json.repeat.token);
+        json = await res.json().catch(() => ({}));
+      }
       if (!res.ok) { showToast('Send failed: ' + (json.error ?? res.status)); return false; }
       showToast('Reply sent');
       void loadClients(undefined, 0, true); void loadAllTasks();
@@ -5319,7 +5336,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   }
 
   // ── Gmail compose & send ─────────────────────────────────────────────────────
-  async function sendGmailEmail(deal: Deal, schedule?: { iso: string; label: string }) {
+  const repeatCheckDeal = (deal: Deal) => checkRepeat(session?.access_token, {
+    to: [deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, subject: composeSubject,
+    body: `${composeBodyRef.current?.innerHTML ?? ''}${profile?.email_signature ? gmailSignatureBlock(profile.email_signature) : ''}`,
+  });
+  async function sendGmailEmail(deal: Deal, schedule?: { iso: string; label: string }, opts?: SendOpts): Promise<SendResult> {
     if (schedule && composeAttachments.length) { showToast('Files from your computer can’t be scheduled yet — attach from Deal docs, or send now.'); return; }
     if (!composeSubject.trim()) { showToast('Subject is required'); return; }
     setComposeSending(true);
@@ -5349,10 +5370,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       const res = await fetch(schedule ? '/api/crm/scheduled-emails' : '/api/gmail/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session!.access_token}` },
-        body: JSON.stringify(schedule ? { send_at: schedule.iso, payload: sendPayload } : sendPayload),
+        body: JSON.stringify(schedule ? { send_at: schedule.iso, payload: { ...sendPayload, ...(opts?.confirmRepeat ? { confirmRepeat: opts.confirmRepeat } : {}) } } : { ...sendPayload, confirmRepeat: opts?.confirmRepeat }),
       });
       let j: any = {};
       try { j = await res.json(); } catch {}
+      if (res.status === 409 && j.repeat) return { repeat: j.repeat }; // these people already got it: the composer asks "Send again?"
       if (!res.ok) {
         showToast('Send failed: ' + (j.error || `HTTP ${res.status}`));
       } else {
@@ -12935,7 +12957,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       autoCcLabel={(activeDeal.assigned_agent_ids ?? []).filter(id => id !== session!.user.id).map(id => agentName(id)).join(', ') || undefined}
                       bodyRef={composeBodyRef} attachments={composeAttachments} setAttachments={setComposeAttachments} crmFiles={{ ctx: { dealId: activeDeal.id }, items: composeCrmFiles, setItems: setComposeCrmFiles }}
                       signature={profile?.email_signature} onSyncSignature={syncGmailSignature}
-                      sending={composeSending} onSend={() => sendGmailEmail(activeDeal)} onSchedule={(iso, label) => sendGmailEmail(activeDeal, { iso, label })}
+                      sending={composeSending} onSend={o => sendGmailEmail(activeDeal, undefined, o)} onSchedule={(iso, label, o) => sendGmailEmail(activeDeal, { iso, label }, o)} repeatCheck={() => repeatCheckDeal(activeDeal)}
                       onDiscard={() => { setShowCompose(false); setReplyToEmail(null); resetComposeFiles(); clearComposeBody(); }} />
                     </div>
                   )}
@@ -15005,7 +15027,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         subject={composeSubject} setSubject={setComposeSubject}
                         bodyRef={contactComposeBodyRef} attachments={composeAttachments} setAttachments={setComposeAttachments} crmFiles={{ ctx: { clientId: activeClient.id }, items: composeCrmFiles, setItems: setComposeCrmFiles }}
                         signature={profile?.email_signature} onSyncSignature={syncGmailSignature}
-                        sending={composeSending} onSend={() => sendGmailEmailToContact(c)} onSchedule={(iso, label) => sendGmailEmailToContact(c, { iso, label })}
+                        sending={composeSending} onSend={o => sendGmailEmailToContact(c, undefined, o)} onSchedule={(iso, label, o) => sendGmailEmailToContact(c, { iso, label }, o)} repeatCheck={() => repeatCheckContact(c)}
                         onDiscard={() => { setShowContactCompose(false); setReplyToContactEmail(null); clearContactComposeBody(); resetComposeFiles(); }} />
                     )}
 
@@ -15081,7 +15103,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                         subject={composeSubject} setSubject={setComposeSubject} subjectReadOnly
                                         bodyRef={contactComposeBodyRef} attachments={composeAttachments} setAttachments={setComposeAttachments} crmFiles={{ ctx: { clientId: activeClient.id }, items: composeCrmFiles, setItems: setComposeCrmFiles }}
                                         signature={profile?.email_signature} onSyncSignature={syncGmailSignature}
-                                        sending={composeSending} sendLabel="Send reply" onSend={() => sendGmailEmailToContact(c)} onSchedule={(iso, label) => sendGmailEmailToContact(c, { iso, label })}
+                                        sending={composeSending} sendLabel="Send reply" onSend={o => sendGmailEmailToContact(c, undefined, o)} onSchedule={(iso, label, o) => sendGmailEmailToContact(c, { iso, label }, o)} repeatCheck={() => repeatCheckContact(c)}
                                         onDiscard={() => { setReplyingToThreadKey(null); setReplyToContactEmail(null); clearContactComposeBody(); resetComposeFiles(); }} />
                                     </div>
                                   ) : (
@@ -15736,6 +15758,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         </div>
       )}
 
+      {/* The Undo that follows you: shows a running "Sending in 5…" when its own composer is out of reach. */}
+      <PendingSendBar />
+      {/* After a deploy: a quiet "new version is ready" with a Reload button. Never reloads by itself. */}
+      <VersionNotice isMobile={isMobile} />
       {/* ── Docked Compose window (Gmail-style) ── */}
       {profile && session && (
         <ComposeDock request={composeReq} isMobile={isMobile} userId={session.user.id} accessToken={session.access_token}

@@ -101,7 +101,7 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const ctx = await getCrmContext(req);
   if (!ctx) return unauthorized();
-  const { submission_id, to, subject, body } = await req.json().catch(() => ({}));
+  const { submission_id, to, subject, body, confirmRepeat } = await req.json().catch(() => ({}));
   if (!submission_id || !to || !subject || !body) return NextResponse.json({ error: 'submission_id, to, subject and body are required' }, { status: 400 });
   // One or more addresses, separated by commas or semicolons.
   const addrs = String(to).split(/[,;]+/).map(a => a.trim()).filter(Boolean);
@@ -146,11 +146,15 @@ export async function POST(req: NextRequest) {
       body: String(body),
       agentName: me.name || undefined,
       ccAgentIds: [],
+      // The person answered the repeat warning with "Send again" (it names the earlier email it was shown for).
+      ...(typeof confirmRepeat === 'string' ? { confirmRepeat } : {}),
       attachments: [{ name: `${docTitle.replace(/[\\/:*?"<>|]+/g, '-')}.pdf`, mimeType: 'application/pdf', data: buf.toString('base64') }],
     }),
   });
   const res = await gmailSend(inner);
   const out = await res.json().catch(() => ({}));
+  // A repeat (these people already got this email) goes back whole, so the dialog can say who and when and offer "Send again".
+  if (res.status === 409 && out.repeat) return NextResponse.json(out, { status: 409 });
   if (!res.ok) return NextResponse.json({ error: out.error || `Send failed (${res.status})` }, { status: res.status });
 
   // Contact activity lines (the deal side is logged by the send route): the deal's contact plus

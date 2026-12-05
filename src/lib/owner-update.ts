@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { CrmContext } from '@/lib/crm-auth';
 import { buildInquiries, buildTargeted, buildFunnel } from '@/lib/listing-inquiries';
+import { saveSystemDraft } from '@/lib/system-drafts';
 
 export type OwnerUpdate = { listingId: string; property: string; to: string; recipients: number; selfAddressed: boolean; subject: string; bodyHtml: string; interest: { asked: number; askedWeek: number; followedUp: number; targeted: number; deals: number } };
 
@@ -43,14 +44,13 @@ export async function buildOwnerUpdate(db: SupabaseClient, ctx: CrmContext, list
   return { listingId, property, to: selfAddressed ? agentEmail : emails.join(', '), recipients: emails.length, selfAddressed, subject: `${selfAddressed ? 'FORWARD: ' : ''}Weekly update: ${property}`, bodyHtml, interest };
 }
 
-/** Save an owner update as a draft for `userId` (idempotent per property per week). Returns the draft key. */
-export async function saveOwnerUpdateDraft(db: SupabaseClient, userId: string, u: OwnerUpdate): Promise<string> {
+/**
+ * Save an owner update as a draft for `userId` (one per property per week). Run again in the same week it refreshes its own draft, unless that draft has been
+ * opened or changed by the agent: then it is left exactly as it is and `kept` is true.
+ */
+export async function saveOwnerUpdateDraft(db: SupabaseClient, userId: string, u: OwnerUpdate): Promise<{ key: string; kept: boolean }> {
   const d = new Date(); const jan1 = new Date(d.getFullYear(), 0, 1); const wk = Math.ceil((((d.getTime() - jan1.getTime()) / 86_400_000) + jan1.getDay() + 1) / 7);
   const key = `ownerupdate:${u.listingId}:${d.getFullYear()}-W${wk}`;
-  const { error } = await db.from('crm_email_drafts').upsert({
-    user_id: userId, draft_key: key, subject: u.subject, to_emails: u.to, more_to: '', cc_emails: '', bcc_emails: '', body_html: u.bodyHtml,
-    context: { kind: 'dock', label: `Owner update: ${u.property}` }, updated_at: new Date().toISOString(),
-  }, { onConflict: 'user_id,draft_key' });
-  if (error) throw new Error(error.message);
-  return key;
+  const how = await saveSystemDraft(db, { userId, key, subject: u.subject, to: u.to, bodyHtml: u.bodyHtml, label: `Owner update: ${u.property}`, by: 'ownerupdate' });
+  return { key, kept: how === 'kept' };
 }

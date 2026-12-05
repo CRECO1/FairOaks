@@ -12,6 +12,8 @@ export type DraftContext = {
   // This copy was opened from a draft in Gmail. Its files stay there and are fetched again when the copy is reopened.
   gmail?: { draftId: string };
   files?: Array<{ kind: string; id: string; name: string; size: number | null; type: string; sub?: string }>;
+  // Set by the server on a draft the CRM wrote by itself and nobody has opened yet (lib/system-drafts.ts). The email window never sets it.
+  auto?: { by: string; sum: string };
 };
 export type EmailDraft = {
   key: string; subject: string; to: string; moreTo: string; cc: string; bcc: string;

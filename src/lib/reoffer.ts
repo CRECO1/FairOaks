@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { isAdminRole, type CrmContext } from '@/lib/crm-auth';
 import { listingAccessible } from '@/lib/listing-files-access';
 import { buildInquiries } from '@/lib/listing-inquiries';
+import { saveSystemDraft } from '@/lib/system-drafts';
 
 export type ReofferAsker = { contact_id: string; name: string; first: string; email: string | null; asked_at: string | null; snippet: string | null; skip: string | null; drafted: boolean };
 export type ReofferAlt = { id: string; label: string; type: string | null; sq_ft: number | null; price: string | null; city: string | null };
@@ -87,11 +88,10 @@ export async function saveReofferDrafts(db: SupabaseClient, ctx: CrmContext, r: 
     if (pick && !pick.has(a.contact_id)) continue;
     if (a.skip || !a.email) { out.skipped.push({ name: a.name, why: a.skip ?? 'no email on file' }); continue; }
     if (a.drafted) { out.skipped.push({ name: a.name, why: 'already has a draft' }); continue; }
-    const { error } = await db.from('crm_email_drafts').upsert({
-      user_id: ctx.userId, draft_key: `reoffer:${a.contact_id}:${r.listing.id}`, subject: `Update on ${r.listing.label}`, to_emails: a.email, more_to: '', cc_emails: '', bcc_emails: '',
-      body_html: reofferBody(a.first, r, sig), context: { kind: 'dock', label: `Re-offer: ${a.name}` }, updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,draft_key' });
-    if (error) out.skipped.push({ name: a.name, why: 'could not save' }); else out.made++;
+    const how = await saveSystemDraft(db, { userId: ctx.userId, key: `reoffer:${a.contact_id}:${r.listing.id}`, subject: `Update on ${r.listing.label}`, to: a.email, bodyHtml: reofferBody(a.first, r, sig), label: `Re-offer: ${a.name}`, by: 'reoffer' }).catch(() => null);
+    if (!how) out.skipped.push({ name: a.name, why: 'could not save' });
+    else if (how === 'kept') out.skipped.push({ name: a.name, why: 'already has a draft' });
+    else out.made++;
   }
   return out;
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import { assessEmail, looksSuspicious } from '@/lib/phish-check';
+import { addPendingSend, elementReachable } from '@/lib/pending-sends';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveMessage, ThreadSummary, GLabel } from '@/lib/gmail-live';
 import GmailFiles from './GmailFiles';
@@ -1121,6 +1122,16 @@ function QuickReply({ last, me, isMobile, who, onSend, onFull }: { last: LiveMes
     void onSend(all, text.trim()).then(ok => { if (ok) { setText(''); setOpen(false); setAll(false); } }).finally(() => setBusy(false));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [count]);
+  // While this countdown runs it is listed for the Undo bar that follows you (PendingSendBar): it shows if this box scrolls out of reach.
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const pending = useRef<ReturnType<typeof addPendingSend> | null>(null);
+  useEffect(() => {
+    if (count === null || count <= 0) { pending.current?.remove(); pending.current = null; return; }
+    if (pending.current) { pending.current.update(count); return; }
+    pending.current = addPendingSend({ label: all ? 'everyone on the thread' : who, seconds: count, undo: () => setCount(null), reachable: () => elementReachable(undoRef.current) });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [count]);
+  useEffect(() => () => { pending.current?.remove(); pending.current = null; }, []);
   if (!open) return (
     <button type="button" onClick={() => setOpen(true)} style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', marginTop: 10, padding: '12px 16px', background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, color: 'var(--k-9ca3af)', fontSize: 14, cursor: 'pointer', textAlign: 'left', fontFamily: "'DM Sans',sans-serif" }}>
       <Ic n="reply" size={16} /> Reply to {who}…
@@ -1137,7 +1148,7 @@ function QuickReply({ last, me, isMobile, who, onSend, onFull }: { last: LiveMes
         {counting ? (
           <>
             <span role="status" aria-live="polite" style={{ flex: 1, fontSize: 14, fontWeight: 600, color: 'var(--k-374151)' }}>Sending in {count}…</span>
-            <button type="button" onClick={() => setCount(null)} style={{ height: 38, padding: '0 18px', background: 'var(--k-111)', color: '#fff', border: 'none', borderRadius: 9, fontWeight: 700, cursor: 'pointer' }}>Undo</button>
+            <button ref={undoRef} type="button" onClick={() => setCount(null)} style={{ height: 38, padding: '0 18px', background: 'var(--k-111)', color: '#fff', border: 'none', borderRadius: 9, fontWeight: 700, cursor: 'pointer' }}>Undo</button>
           </>
         ) : (
           <>

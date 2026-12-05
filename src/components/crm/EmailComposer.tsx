@@ -11,6 +11,9 @@ import { confirmDialog } from '@/lib/confirm-dialog';
 import { getDraft, saveDraft, deleteDraft, type DraftContext } from '@/lib/email-drafts';
 import { chicagoLocalToUTC, chicagoToday } from '@/lib/chicago-time';
 import { shrinkImage } from '@/lib/image-shrink';
+import { repeatDialog, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
+import type { RepeatInfo } from '@/lib/send-threading';
+import { addPendingSend, elementReachable, sendingToLabel } from '@/lib/pending-sends';
 
 // One composer for every "write an email" surface (deal Emails tab, contact card, inline thread
 // reply, and the docked global Compose window). State and sending stay with the caller — this is
@@ -174,13 +177,22 @@ export type EmailComposerProps = {
   followUp?: number; setFollowUp?: (days: number) => void;
   sending: boolean;
   sendLabel?: string;
-  onSend: () => void | Promise<void>;
+  // `opts.confirmRepeat` = the person answered the repeat warning with "Send again": pass it on in the request. Hand back
+  // { repeat } (and show no error) when the server refused because these people already got this email.
+  onSend: (opts?: SendOpts) => SendResult | Promise<SendResult>;
   // "Send later": hand back the chosen moment (ISO) and how to describe it. Omit to hide the button.
-  onSchedule?: (whenIso: string, label: string) => void | Promise<void>;
+  onSchedule?: (whenIso: string, label: string, opts?: SendOpts) => SendResult | Promise<SendResult>;
+  /** Asked when Send is pressed, before the countdown: has anyone here already had this email? The host knows what it would post. Omit to skip (the server still checks). */
+  repeatCheck?: () => Promise<RepeatInfo | null>;
+  /** Changes whenever the window holding this composer comes back into view (restored from minimized, back from its Drafts list). Send ignores clicks for a moment after. */
+  armKey?: string | number;
   onDiscard: () => void;
 };
 
 const UNDO_SECONDS = 5;
+// A click meant for something else must not send: Send ignores clicks this long after the composer appears, changes between its
+// phone and desktop shape, or the browser window comes to the front (the click that woke the window). The keyboard shortcut is deliberate, so it is not held.
+const TAP_GUARD_MS = 500;
 
 // "Remind me if no reply" — the choice sticks (per browser) so agents who always follow up set it once.
 const FOLLOW_UP_KEY = 'crm_email_followup_v1';
@@ -230,6 +242,23 @@ export default function EmailComposer(p: EmailComposerProps) {
     return () => { live = false; };
   }, []);
   const [count, setCount] = useState<number | null>(null);
+  const [checking, setChecking] = useState(false); // asking the server whether these people already got this email (before the countdown)
+  const checkingRef = useRef(false);
+  const okRepeat = useRef<string | undefined>(undefined); // the earlier email the person said "Send again" about, for the send that follows
+  const undoRef = useRef<HTMLButtonElement>(null);
+  // Tap guard: when Send last became "new" under the pointer (see TAP_GUARD_MS).
+  const armedAt = useRef(Date.now());
+  useEffect(() => { armedAt.current = Date.now(); }, [p.isMobile, p.armKey]);
+  useEffect(() => {
+    const arm = () => { armedAt.current = Date.now(); };
+    // Only a change of WIDTH counts as the window changing shape: on a phone the on-screen keyboard opening or closing changes the
+    // height, and that must never swallow a real tap on Send.
+    let width = window.innerWidth;
+    const onResize = () => { if (window.innerWidth !== width) { width = window.innerWidth; arm(); } };
+    const onShow = () => { if (document.visibilityState === 'visible') arm(); };
+    window.addEventListener('focus', arm); window.addEventListener('resize', onResize); document.addEventListener('visibilitychange', onShow);
+    return () => { window.removeEventListener('focus', arm); window.removeEventListener('resize', onResize); document.removeEventListener('visibilitychange', onShow); };
+  }, []);
   const [draftNote, setDraftNote] = useState('');
   const attachRef = useRef<HTMLInputElement>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -305,6 +334,13 @@ export default function EmailComposer(p: EmailComposerProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [p.subject, p.moreTo, p.cc, bcc]);
+  // Leaving the page (a reload, closing the tab): keep what was typed in the last second, which the delayed save has not written yet.
+  const saveNowRef = useRef(saveNow); saveNowRef.current = saveNow;
+  useEffect(() => {
+    const on = () => saveNowRef.current();
+    window.addEventListener('pagehide', on);
+    return () => window.removeEventListener('pagehide', on);
+  }, []);
 
   // Phones: while writing, publish how tall the on-screen keyboard is (--kb) so the Send bar, which sticks to the bottom of
   // its scrolling card, rides just above the keyboard instead of hiding behind it. A fixed/sticky box follows the full-height
@@ -328,7 +364,16 @@ export default function EmailComposer(p: EmailComposerProps) {
     setCount(null);
     firing.current = true;
     (async () => {
-      try { await p.onSend(); } finally {
+      try {
+        let res = await p.onSend({ confirmRepeat: okRepeat.current });
+        // The server found a repeat the check at the click did not (it was slow, or another copy went out during the countdown): ask now.
+        if (res && res.repeat) {
+          const again = res.repeat;
+          res = (await repeatDialog(again, { names: p.nameFor })) ? await p.onSend({ confirmRepeat: again.token }) : undefined;
+          if (res && res.repeat) p.notify?.('Not sent: another copy went out in the meantime. Check your Sent folder first.');
+        }
+      } finally {
+        okRepeat.current = undefined;
         // The caller empties the editor once a send succeeds; that is our cue the draft is spent.
         const el = p.bodyRef.current;
         firing.current = false;
@@ -341,11 +386,39 @@ export default function EmailComposer(p: EmailComposerProps) {
     if (countRef.current !== null && countRef.current > 0) p.notify?.('Send cancelled — the window was closed before it went out. Your draft is saved.');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // While the countdown runs it is listed for the Undo bar that follows you (PendingSendBar), which shows it only when this
+  // composer's own Undo cannot be reached: the window was minimized, switched to its Drafts list, or is covered.
+  const pending = useRef<ReturnType<typeof addPendingSend> | null>(null);
+  useEffect(() => {
+    if (count === null || count <= 0) { pending.current?.remove(); pending.current = null; return; }
+    if (pending.current) { pending.current.update(count); return; }
+    const people = [p.toName || p.to || '', ...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].filter(Boolean).map(a => p.nameFor?.(a) ?? chipLabel(a));
+    pending.current = addPendingSend({ label: sendingToLabel(people), seconds: count, undo: () => setCount(null), reachable: () => elementReachable(undoRef.current) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [count]);
+  useEffect(() => () => { pending.current?.remove(); pending.current = null; }, []);
 
   // A half-typed address ("mike@") sits in the recipient string until it is finished; catch it here, before a Gmail error does.
   const badRecipient = () => [...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].find(a => !ADDR_VALID.test(a));
-  const trySend = async () => {
-    if (p.sending || count !== null) return;
+  // Has anyone here already had this email? Asked before the countdown (and before Send later stores it). true = go ahead.
+  const clearOfRepeat = async (again?: string): Promise<boolean> => {
+    okRepeat.current = undefined;
+    if (!p.repeatCheck) return true;
+    setChecking(true);
+    let found: RepeatInfo | null = null;
+    try { found = await p.repeatCheck(); } catch { /* the send itself checks again */ } finally { setChecking(false); }
+    if (!found) return true;
+    if (!(await repeatDialog(found, { names: p.nameFor, again }))) return false;
+    okRepeat.current = found.token;
+    return true;
+  };
+  const trySend = async (via: 'click' | 'key' = 'click') => {
+    if (p.sending || count !== null || checkingRef.current) return;
+    if (via === 'click' && Date.now() - armedAt.current < TAP_GUARD_MS) return;
+    checkingRef.current = true;
+    try { await trySendNow(); } finally { checkingRef.current = false; }
+  };
+  const trySendNow = async () => {
     const text = (p.bodyRef.current?.innerText ?? '').trim();
     if (!hasTo && !p.moreTo.trim()) { p.notify?.('Add at least one recipient'); return; }
     { const bad = badRecipient(); if (bad) { p.notify?.(`“${bad}” isn’t a complete email address — fix or remove it`); return; } }
@@ -355,6 +428,8 @@ export default function EmailComposer(p: EmailComposerProps) {
       && !(await confirmDialog('You mentioned an attachment, but nothing is attached. Send anyway?', { confirmLabel: 'Send anyway' }))) return;
     const drafty = sendWarnings(previewItems).filter(w => w.level === 'draft');
     if (drafty.length && !(await confirmDialog(`Before you send:\n\n${drafty.map(w => `• ${w.text}`).join('\n')}\n\nSend anyway?`, { confirmLabel: 'Send anyway' }))) return;
+    if (!(await clearOfRepeat())) return;
+    if (p.sending || countRef.current !== null) return;
     saveNow();
     setCount(UNDO_SECONDS);
   };
@@ -362,15 +437,22 @@ export default function EmailComposer(p: EmailComposerProps) {
   // Send later — everything is Central time, like the rest of the CRM.
   const trySchedule = async (iso: string, label: string) => {
     setSchedOpen(false);
-    if (!p.onSchedule || p.sending || count !== null) return;
+    if (!p.onSchedule || p.sending || count !== null || checkingRef.current) return;
+    checkingRef.current = true;
+    try { await tryScheduleNow(iso, label); } finally { checkingRef.current = false; }
+  };
+  const tryScheduleNow = async (iso: string, label: string) => {
+    if (!p.onSchedule) return;
     const text = (p.bodyRef.current?.innerText ?? '').trim();
     if (!hasTo && !p.moreTo.trim()) { p.notify?.('Add at least one recipient'); return; }
     { const bad = badRecipient(); if (bad) { p.notify?.(`“${bad}” isn’t a complete email address — fix or remove it`); return; } }
     if (!p.subjectReadOnly && !p.subject.trim()) { p.notify?.('Add a subject first'); subjRef.current?.focus(); return; }
     if (!text) { p.notify?.('Write a message first'); p.bodyRef.current?.focus(); return; }
+    if (!(await clearOfRepeat('Schedule anyway'))) return;
     saveNow();
     firing.current = true;
-    try { await p.onSchedule(iso, label); } finally {
+    try { await p.onSchedule(iso, label, { confirmRepeat: okRepeat.current }); } finally {
+      okRepeat.current = undefined;
       const el = p.bodyRef.current;
       firing.current = false;
       if (!el || !(el.innerText ?? '').trim()) clearDraft(); else saveNow();
@@ -498,7 +580,7 @@ export default function EmailComposer(p: EmailComposerProps) {
     <div
       onKeyDown={e => {
         const mod = e.metaKey || e.ctrlKey;
-        if (e.key === 'Enter' && mod) { e.preventDefault(); trySend(); return; }
+        if (e.key === 'Enter' && mod) { e.preventDefault(); void trySend('key'); return; }
         // Desktop shortcuts, live only while this composer has focus: ⌘/Ctrl+Shift+A attach · F formatting row · L send-later menu.
         if (mod && e.shiftKey && !p.isMobile) {
           const k = e.key.toLowerCase();
@@ -527,7 +609,7 @@ export default function EmailComposer(p: EmailComposerProps) {
       )}
 
       {/* Everything except the send bar freezes while the undo countdown runs */}
-      <div {...(busy ? ({ inert: '' } as Record<string, string>) : {})} style={dock ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', opacity: busy ? 0.55 : 1 } : { opacity: busy ? 0.55 : 1 }}>
+      <div inert={busy} style={dock ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', opacity: busy ? 0.55 : 1 } : { opacity: busy ? 0.55 : 1 }}>
         {p.replyingTo && (
           <div style={{ padding: '7px 14px', background: 'var(--k-eff6ff)', borderBottom: '1px solid var(--k-bfdbfe)', fontSize: 12, color: 'var(--k-1d4ed8)' }}>
             ↩ Replying to “{p.replyingTo}” — stays in the same Gmail thread
@@ -722,7 +804,7 @@ export default function EmailComposer(p: EmailComposerProps) {
 
       {/* In the docked window the files sit outside the scrolling message, by name, so what is attached is always in view above Send. */}
       {dock && previewItems.length > 0 && (
-        <div aria-label="Attached files" {...(busy ? ({ inert: '' } as Record<string, string>) : {})} style={{ flexShrink: 0, maxHeight: p.isMobile ? '18vh' : 108, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
+        <div aria-label="Attached files" inert={busy} style={{ flexShrink: 0, maxHeight: p.isMobile ? '18vh' : 108, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
           {previewItems.map(f => (
             <span key={f.key} title={f.name} style={{ ...CHIP, maxWidth: '100%' }}>
               <span aria-hidden>📎</span>
@@ -750,7 +832,7 @@ export default function EmailComposer(p: EmailComposerProps) {
         {busy ? (
           <>
             <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: 'var(--k-374151)' }} role="status" aria-live="polite">Sending in {count}…</div>
-            <button type="button" onClick={() => setCount(null)}
+            <button ref={undoRef} type="button" onClick={() => setCount(null)}
               style={{ height: p.isMobile ? 48 : 40, padding: '0 22px', background: 'var(--k-111)', color: '#fff', border: 'none', borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>
               Undo
             </button>
@@ -767,9 +849,9 @@ export default function EmailComposer(p: EmailComposerProps) {
                     style={{ width: 48, height: 48, flexShrink: 0, background: 'var(--k-f3f4f6)', border: 'none', borderRadius: 12, fontSize: 18, cursor: 'pointer' }}>📎</button>
                 )}
                 <div style={{ position: 'relative', display: 'inline-flex', flexShrink: p.isMobile ? 1 : 0, flex: p.isMobile ? '1 1 auto' : undefined, minWidth: 0 }}>
-                  <button type="button" onClick={trySend} disabled={p.sending} title="Send (⌘/Ctrl+Enter)"
+                  <button type="button" onClick={() => void trySend('click')} disabled={p.sending || checking} title="Send (⌘/Ctrl+Enter)"
                     style={{ minWidth: p.isMobile ? 0 : 92, flex: p.isMobile ? 1 : undefined, height: p.isMobile ? 48 : 40, padding: '0 20px 0 22px', background: '#c9922c', color: '#fff', border: 'none', borderRadius: p.onSchedule ? (p.isMobile ? '24px 0 0 24px' : '20px 0 0 20px') : (p.isMobile ? 24 : 20), fontSize: 15, fontWeight: 700, cursor: p.sending ? 'default' : 'pointer', opacity: p.sending ? 0.7 : 1, fontFamily: "'DM Sans',sans-serif" }}>
-                    {p.sending ? 'Sending…' : (p.sendLabel ?? 'Send')}
+                    {p.sending ? 'Sending…' : checking ? 'Checking…' : (p.sendLabel ?? 'Send')}
                   </button>
                   {(p.onSchedule || p.draftKey) && (
                     <button type="button" onClick={() => setSchedOpen(v => !v)} aria-haspopup="menu" aria-expanded={schedOpen} aria-label="More send options" title="Send later · Save draft (⌘/Ctrl+Shift+L)"

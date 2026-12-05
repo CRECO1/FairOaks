@@ -1906,6 +1906,8 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         }
         const cc = Array.isArray(input.cc) ? input.cc.map(String).filter(Boolean).slice(0, 10) : undefined;
         const r = await crmFetch(ctx, '/api/gmail/send', 'POST', { userId: ctx.userId, clientId: input.contact_id, ...(dealId ? { dealId } : {}), to: c.email, ...(cc?.length ? { cc } : {}), subject: input.subject, body: input.body, agentName, ...(attachments.length ? { attachments } : {}) });
+        // The repeat warning (lib/gmail-send.ts): this person already got nearly this email in the last day. Only a person can say "Send again".
+        if (!r.ok && r.data?.code === 'REPEAT') return j({ ok: false, sent: false, error: `${r.data.error} Do not retry, reword or resend it. Tell the agent it was NOT sent and why; if they do want a second copy, they can send it from the email window, which asks them to confirm.` });
         if (!r.ok) return j({ error: r.data?.error || 'Could not send the email — the agent may need to connect Gmail in Settings.' });
         await logCopilot(db, ctx, `Emailed ${c.email} — “${input.subject}”${names.length ? ` (attached: ${names.join(', ')})` : ''}`, input.contact_id);
         return j({ ok: true, sent: true, to: c.email, attached: names });

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { repeatDialog } from '@/lib/repeat-dialog';
 
 // "Email as attachment" for a saved document (crm_form_submissions). Prefills To / subject / body
 // from /api/crm/doc-email, lets the agent edit, then sends the filled PDF through the Gmail route.
@@ -45,12 +46,19 @@ export default function EmailDocDialog({ submissionId, token, onClose, onSent }:
     if (busy) return;
     setBusy(true); setErr('');
     try {
-      const r = await fetch('/api/crm/doc-email', {
+      const post = (confirmRepeat?: string) => fetch('/api/crm/doc-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(auth ?? {}) },
-        body: JSON.stringify({ submission_id: submissionId, to: to.trim(), subject: subject.trim(), body: bodyRef.current?.innerHTML ?? '' }),
+        body: JSON.stringify({ submission_id: submissionId, to: to.trim(), subject: subject.trim(), body: bodyRef.current?.innerHTML ?? '', confirmRepeat }),
       });
-      const j = await r.json().catch(() => ({}));
+      let r = await post();
+      let j = await r.json().catch(() => ({}));
+      // This person already got this email with the document: say who and when, and send only on a deliberate "Send again".
+      if (r.status === 409 && j.repeat) {
+        if (!(await repeatDialog(j.repeat))) { setBusy(false); return; }
+        r = await post(j.repeat.token);
+        j = await r.json().catch(() => ({}));
+      }
       if (!r.ok) { setErr(j.error || `Send failed (${r.status})`); setBusy(false); return; }
       setDone(true); onSent?.();
       setTimeout(onClose, 1400);

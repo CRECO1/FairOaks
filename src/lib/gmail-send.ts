@@ -10,7 +10,8 @@ import { createClient } from '@supabase/supabase-js';
 import { resolveSignature, withBodyStyle, withSignature } from '@/lib/agent-signature';
 import { chicagoToday } from '@/lib/chicago-time';
 import { attachmentParam, encodeHeader, formatAddress, plainAddress, stripLineBreaks } from '@/lib/mime-header';
-import { plainAddr, pickPriorCopy, isDuplicateSend, type Prior } from '@/lib/send-threading';
+import { plainAddr, pickPriorCopy, type Prior, type RepeatInfo } from '@/lib/send-threading';
+import { findRepeat, repeatAnswer } from '@/lib/send-repeat';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -169,7 +170,7 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
     if (!presetCtx && !(await userRateLimit('gmail-send', ctx.userId, 150, '1 h')).success) return NextResponse.json({ error: 'Too many emails this hour. Try again later.' }, { status: 429 });
     const caller = { id: ctx.userId };
 
-    const { userId, dealId, clientId: clientIdIn, to: toRaw, cc: ccRaw, bcc: bccRaw, toName, resolveClient, individual: individualRaw, subject, body, agentName, ccAgentIds, threadId: threadIdRaw, inReplyTo: inReplyToRaw, attachments, crmAttachments, followUpDays: followUpRaw } = await req.json();
+    const { userId, dealId, clientId: clientIdIn, to: toRaw, cc: ccRaw, bcc: bccRaw, toName, resolveClient, individual: individualRaw, subject, body, agentName, ccAgentIds, threadId: threadIdRaw, inReplyTo: inReplyToRaw, attachments, crmAttachments, followUpDays: followUpRaw, confirmRepeat } = await req.json();
     let clientId: string | undefined = clientIdIn;
     // One group email: any number of To and Cc people on the same message, so everyone
     // sees the thread and can reply-all. Per-person open tracking isn't possible then —
@@ -287,21 +288,19 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
     // Prefix subject with Re: if replying and not already prefixed.
     const finalSubject = inReplyTo && !subject.startsWith('Re:') ? `Re: ${subject}` : subject;
 
-    // Duplicate-send guard: if the IDENTICAL email (same subject and text) already went out to EVERY one of these recipients in the last
-    // 10 minutes, don't send it again. Stops the Copilot re-calling send_email and plain UI double-clicks from double-emailing.
-    // It looks at everything this mailbox sent, not just this card: "separate copies" are filed on each recipient's own contact, and
-    // the text is compared the way it is stored (htmlToText), which the old check did not.
-    {
-      const sinceIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-      const recentRes = await fetch(
-        `${SUPABASE_URL}/rest/v1/crm_deal_emails?from_email=eq.${encodeURIComponent(gmailEmail)}&direction=eq.sent&created_at=gte.${sinceIso}&select=to_email,subject,body&order=created_at.desc&limit=200`,
-        { headers: { apikey: anonKey, Authorization: `Bearer ${serviceRoleKey}` } },
-      );
-      const recent = await recentRes.json().catch(() => []);
-      const recipients = [...toList, ...ccList].map(plainAddr).filter(Boolean);
-      if (Array.isArray(recent) && isDuplicateSend(recent, recipients, [subject, finalSubject], htmlToText(body).slice(0, 4000))) {
-        return NextResponse.json({ error: 'This exact email was just sent to these recipients a moment ago — it was not sent again.', duplicate: true }, { status: 409 });
-      }
+    // Repeat guard: has any of these people already had nearly this email from this mailbox in the last 24 hours (same subject,
+    // mostly the same wording), or the identical one in the last 10 minutes? Then it is not sent, and the answer says who got it and
+    // when. The one way through is the person's own "Send again", which quotes the earlier email it was shown (`confirmRepeat`), so a
+    // yes for one repeat cannot wave through a later one. Copilot, Matchmaker and the Send later job never send that, so for them a
+    // repeat simply does not go. It looks at everything this mailbox sent, not just this card. If the lookup itself fails the email
+    // still goes: a database hiccup must not stop all mail.
+    let overridden: RepeatInfo | null = null;
+    if (gmailEmail) {
+      let repeat: RepeatInfo | null = null;
+      try { repeat = await findRepeat(gmailEmail, { recipients: [...toList, ...ccList, ...bccList], subject: finalSubject, bodyHtml: String(body) }); }
+      catch (e) { console.error('[gmail/send] repeat check failed, sending anyway:', e instanceof Error ? e.message : e); }
+      if (repeat && confirmRepeat !== repeat.token) return NextResponse.json(repeatAnswer(repeat), { status: 409 });
+      overridden = repeat;
     }
 
     // Look up CC agent emails (exclude the sender)
@@ -481,6 +480,17 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Gmail send failed';
       return NextResponse.json({ error: msg }, { status: 500 });
+    }
+
+    // "Send again" on a repeat warning is on the audited trail: who, how many people, which earlier email. Never the text.
+    if (overridden) {
+      // Loaded here, not at the top: the audit module is server-only, and this file is also loaded by plain test scripts.
+      const { writeAuditLog } = await import('@/lib/audit');
+      await writeAuditLog({
+        actorId: userId, action: 'email_repeat_override', targetType: 'email', targetId: emailId,
+        metadata: { earlier_email: overridden.token, earlier_at: overridden.at, people: overridden.who.length, exact: overridden.exact, recipients: toList.length + ccList.length + bccList.length },
+        req: presetCtx ? undefined : (req as NextRequest),
+      });
     }
 
     // Separate copy to the CC'd agents — NO tracking pixel so only the client's open counts.

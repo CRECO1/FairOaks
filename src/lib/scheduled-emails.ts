@@ -2,6 +2,7 @@ import { adminClient } from '@/lib/supabase-admin';
 import { handleSend } from '@/lib/gmail-send';
 import { sendPushToProfiles } from '@/lib/push';
 import type { CrmContext } from '@/lib/crm-auth';
+import type { RepeatInfo } from '@/lib/send-threading';
 
 // "Send later". A scheduled email is stored as exactly the request Compose would have POSTed to /api/gmail/send, and sent
 // through the same pipeline (signature, open tracking, filing on the deal/contact, Gmail threading) when its time comes.
@@ -11,9 +12,13 @@ import type { CrmContext } from '@/lib/crm-auth';
 const MAX_ATTEMPTS = 3;
 const RETRY_MINUTES = 10;
 
-export type SendOutcome = { ok: boolean; status: 'sent' | 'retry' | 'failed' | 'skipped'; error?: string };
+export type SendOutcome = { ok: boolean; status: 'sent' | 'retry' | 'failed' | 'skipped'; error?: string; repeat?: RepeatInfo };
 
-export async function sendScheduledRow(id: string): Promise<SendOutcome> {
+/**
+ * Send one scheduled email now. `confirmRepeat` is only ever passed by the owner's own "Send now" / "Try again" after they answered
+ * the repeat warning; the timed job never has it, so an email that turns out to repeat one already sent is held as failed, with the reason.
+ */
+export async function sendScheduledRow(id: string, opts: { confirmRepeat?: string } = {}): Promise<SendOutcome> {
   const db = adminClient();
   const { data: row } = await db.from('crm_scheduled_emails').select('*').eq('id', id).maybeSingle();
   if (!row || row.status !== 'pending') return { ok: false, status: 'skipped' };
@@ -27,14 +32,24 @@ export async function sendScheduledRow(id: string): Promise<SendOutcome> {
   if (!prof) { await finish({ status: 'failed', last_error: 'That agent no longer exists.' }); return { ok: false, status: 'failed', error: 'no agent' }; }
   const ctx: CrmContext = { userId: prof.id as string, role: (prof.role as string | null) ?? null, businessUnit: (prof.business_unit as string | null) ?? null };
 
-  let status = 0; let json: { error?: string; duplicate?: boolean } = {};
+  let status = 0; let json: { error?: string; duplicate?: boolean; code?: string; repeat?: RepeatInfo } = {};
   try {
-    const res = await handleSend(new Request('http://internal/api/gmail/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(claimed.payload) }), ctx);
+    const res = await handleSend(new Request('http://internal/api/gmail/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(opts.confirmRepeat ? { ...(claimed.payload as Record<string, unknown>), confirmRepeat: opts.confirmRepeat } : claimed.payload) }), ctx);
     status = res.status; json = await res.json().catch(() => ({}));
   } catch (e) { status = 500; json = { error: e instanceof Error ? e.message : 'Send crashed' }; }
 
   if (status >= 200 && status < 300) { await finish({ status: 'sent', sent_at: new Date().toISOString(), last_error: null }); return { ok: true, status: 'sent' }; }
   if (status === 409 && json.duplicate) { await finish({ status: 'sent', sent_at: new Date().toISOString(), last_error: 'Already sent a moment earlier — not sent twice.' }); return { ok: true, status: 'sent' }; }
+  // A repeat of an email that already went (not the identical one a moment ago, handled above): never sent by the timed job. It waits
+  // as failed with the reason, and "Try again" shows the owner who already has it before anything goes.
+  if (status === 409 && json.code === 'REPEAT') {
+    const why = `${json.error ?? 'These people already got this email.'} Press Try again if you do want it sent.`.slice(0, 300);
+    await finish({ status: 'failed', last_error: why });
+    try {
+      await sendPushToProfiles([ctx.userId], { title: 'Scheduled email held', body: `“${String(claimed.summary_subject).slice(0, 60)}” to ${String(claimed.summary_to).slice(0, 60)}: ${why}`, url: '/crm/commercial#emails', tag: `sched-${id}`, category: 'mentions', businessUnit: ctx.businessUnit }, { db });
+    } catch { /* the held row is still shown on the Drafts tab */ }
+    return { ok: false, status: 'failed', error: why, repeat: json.repeat };
+  }
   const error = (json.error ?? `Send failed (${status})`).slice(0, 300);
   if (status >= 500 && claimed.attempts < MAX_ATTEMPTS) {
     await finish({ status: 'pending', last_error: error, send_at: new Date(Date.now() + RETRY_MINUTES * 60_000).toISOString() });

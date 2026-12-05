@@ -39,6 +39,8 @@ export type AuditAction =
   | 'copilot_tool'
   // Merging duplicate contacts destroys records, so it's on the audited trail.
   | 'merge_contacts' | 'campaign_release_held'
+  // Someone pressed "Send again" on the warning that a person already got nearly this email (lib/gmail-send.ts).
+  | 'email_repeat_override'
   // Anti-scrape: read volume past the alert threshold.
   | 'bulk_read_detected'
   // Screen protection (components/crm/CrmShield.tsx): an automated browser was

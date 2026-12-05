@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { isAdminRole } from '@/lib/crm-auth';
+import { saveSystemDraft } from '@/lib/system-drafts';
 
 export type SecondTouchResult = { made: number; skipped: number; items: { contact: string; listing: string; to: string }[] };
 
@@ -58,12 +59,11 @@ export async function prepareSecondTouchDrafts(db: SupabaseClient, opts: { unit:
     const trade = industryFromNote(c.notes as string | null);
     const name = (c.business_name as string) || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || 'Contact';
     const body = `<p>Hi ${esc(first || 'there')},</p><p>I reached out a few weeks ago about ${esc(label)}${trade ? ` and thought it could suit a ${esc(trade.toLowerCase())} business like yours` : ''}. I wanted to follow up in case the timing is better now.</p><p>Is space like this still on your radar? I'm happy to send details or set up a time to walk it.</p>${sig.get(agent) ? `<br>${sig.get(agent)}` : ''}`;
-    const { error } = await db.from('crm_email_drafts').upsert({
-      user_id: agent, draft_key: `secondtouch:${c.id}:${lid}`, subject: `Following up on ${label}`, to_emails: String(c.email), more_to: '', cc_emails: '', bcc_emails: '', body_html: body,
-      context: { kind: 'dock', label: `Second touch: ${name}` }, updated_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,draft_key' });
-    if (error) { out.skipped++; continue; }
+    // A draft under this name that a person has opened or changed is never replaced (lib/system-drafts.ts). It still counts as "prepared", so it is not tried again.
+    const how = await saveSystemDraft(db, { userId: agent, key: `secondtouch:${c.id}:${lid}`, subject: `Following up on ${label}`, to: String(c.email), bodyHtml: body, label: `Second touch: ${name}`, by: 'secondtouch' }).catch(() => null);
+    if (!how) { out.skipped++; continue; }
     await db.from('crm_clients').update({ second_touch_drafted_at: new Date().toISOString() }).eq('id', c.id as string);
+    if (how === 'kept') { out.skipped++; continue; }
     out.made++; out.items.push({ contact: name, listing: label, to: String(c.email) });
   }
   return out;

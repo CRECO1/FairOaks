@@ -5,6 +5,7 @@ import { chicagoLocalToUTC, chicagoToday } from '@/lib/chicago-time';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { MessageFrame } from './MessageFrame';
 import { confirmDialog } from '@/lib/confirm-dialog';
+import { repeatDialog } from '@/lib/repeat-dialog';
 
 // Emails you scheduled with "Send later" (and any that failed). Sits above the saved drafts on the Emails → Drafts tab.
 
@@ -83,10 +84,28 @@ export default function ScheduledEmails({ isMobile, notify }: { isMobile: boolea
   }, [load]);
 
   const act = async (it: Item, action: 'cancel' | 'send_now') => {
+    if (busy) return;
     setBusy(it.id);
     try {
-      const r = await fetch('/api/crm/scheduled-emails', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id, action }) });
-      const j = await r.json().catch(() => ({}));
+      if (action === 'send_now') {
+        // "Send now" / "Try again" go out at once, with no countdown and no Undo: say exactly who gets it first.
+        let who = `To: ${it.summary_to}`, subject = it.summary_subject;
+        try {
+          const pr = await fetch(`/api/crm/scheduled-emails?id=${encodeURIComponent(it.id)}`, { cache: 'no-store' });
+          const p = (await pr.json().catch(() => ({}))).preview as Preview | undefined;
+          if (pr.ok && p) { who = [`To: ${p.to}`, p.cc && `Cc: ${p.cc}`, p.bcc && `Bcc: ${p.bcc}`].filter(Boolean).join('\n'); subject = p.subject || subject; }
+        } catch { /* the short line from the list still names them */ }
+        if (!(await confirmDialog(`Send this email now?\n\n“${subject}”\n${who}\n\nIt goes at once. There is no Undo.`, { confirmLabel: 'Send now', cancelLabel: 'Not yet' }))) return;
+      }
+      const post = (confirmRepeat?: string) => fetch('/api/crm/scheduled-emails', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: it.id, action, confirmRepeat }) });
+      let r = await post();
+      let j = await r.json().catch(() => ({}));
+      // Someone on it already got nearly this email in the last day: say who and when; send only on a deliberate "Send again".
+      if (action === 'send_now' && r.status === 409 && j.repeat) {
+        if (!(await repeatDialog(j.repeat))) { notify('Not sent. It is still in this list.'); return; }
+        r = await post(j.repeat.token);
+        j = await r.json().catch(() => ({}));
+      }
       if (!r.ok) notify(j.error ?? 'That did not work — try again.');
       else notify(action === 'cancel' ? 'Cancelled — it will not be sent.' : 'Sent.');
     } finally { setBusy(null); void load(); }

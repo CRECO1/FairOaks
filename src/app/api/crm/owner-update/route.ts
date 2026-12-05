@@ -16,7 +16,8 @@ export async function POST(req: NextRequest) {
   const db = adminClient();
   const u = await buildOwnerUpdate(db, ctx, listingId);
   if (!u) return NextResponse.json({ ok: false, reason: 'nothing_to_report' });
-  const key = await saveOwnerUpdateDraft(db, ctx.userId, u).catch(() => null);
-  if (!key) return NextResponse.json({ error: 'Could not save the draft' }, { status: 500 });
-  return NextResponse.json({ ok: true, key, subject: u.subject, to: u.to, recipients: u.recipients, selfAddressed: u.selfAddressed });
+  const saved = await saveOwnerUpdateDraft(db, ctx.userId, u).catch(() => null);
+  if (!saved) return NextResponse.json({ error: 'Could not save the draft' }, { status: 500 });
+  // kept: this week's draft was already opened or changed by the caller, so it was left exactly as it is.
+  return NextResponse.json({ ok: true, key: saved.key, kept: saved.kept, subject: u.subject, to: u.to, recipients: u.recipients, selfAddressed: u.selfAddressed });
 }

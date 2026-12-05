@@ -24,7 +24,7 @@ function Dialog({ message, opts, done }: { message: string; opts: Opts; done: (o
       style={{ position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: mobile ? 'flex-end' : 'center', justifyContent: 'center' }}>
       <div onClick={e => e.stopPropagation()}
         style={{ background: '#fff', color: '#111', width: '100%', maxWidth: 400, borderRadius: mobile ? '16px 16px 0 0' : 14, padding: '20px 20px calc(18px + env(safe-area-inset-bottom))', boxShadow: '0 20px 60px rgba(0,0,0,.3)' }}>
-        <div style={{ fontSize: 15.5, fontWeight: 600, lineHeight: 1.45, marginBottom: 18, fontFamily: "'DM Sans',sans-serif" }}>{message}</div>
+        <div style={{ fontSize: 15.5, fontWeight: 600, lineHeight: 1.45, marginBottom: 18, fontFamily: "'DM Sans',sans-serif", whiteSpace: 'pre-line', overflowWrap: 'anywhere', maxHeight: '60vh', overflowY: 'auto' }}>{message}</div>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <button ref={cancelRef} type="button" onClick={() => done(false)} style={{ ...btn, background: '#f3f4f6', color: '#374151' }}>{opts.cancelLabel ?? 'Cancel'}</button>
           <button type="button" onClick={() => done(true)} style={{ ...btn, background: opts.danger ? '#dc2626' : '#c9922c', color: '#fff' }}>{opts.confirmLabel ?? 'OK'}</button>

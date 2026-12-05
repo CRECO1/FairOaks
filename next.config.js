@@ -76,6 +76,9 @@ const securityHeaders = [
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // The deployed commit, baked into the screens at build time. An open CRM tab compares it with what the server is running now
+  // (/api/version) and offers "Reload" after a deploy (components/crm/VersionNotice.tsx). Empty off Vercel: the notice is then off.
+  env: { NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_GIT_COMMIT_SHA ?? '' },
   images: {
     remotePatterns: [
       {
