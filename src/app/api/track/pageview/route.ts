@@ -71,10 +71,18 @@ export async function POST(req: NextRequest) {
   try { await db.from('site_pageviews').insert(row); } catch { /* fire-and-forget */ }
 
   // Email-click identification — only on the landing view that carried a genuine signed token.
-  const clientId = visitor_id ? verifyClientToken(body.ctk) : null;
+  let clientId = visitor_id ? verifyClientToken(body.ctk) : null;
   if (clientId && visitor_id) {
     try {
-      const { data: c } = await db.from('crm_clients').select('id, visitor_id').eq('id', clientId).maybeSingle();
+      let { data: c } = await db.from('crm_clients').select('id, visitor_id').eq('id', clientId).maybeSingle();
+      if (!c) {
+        // The card this email went to has since been merged into another: the click belongs to the card that person now is.
+        const { data: merged } = await db.from('crm_contact_merges').select('keeper').eq('dup', clientId).order('merged_at', { ascending: false }).limit(1).maybeSingle();
+        if (merged?.keeper) {
+          clientId = merged.keeper as string;
+          c = (await db.from('crm_clients').select('id, visitor_id').eq('id', clientId).maybeSingle()).data;
+        }
+      }
       if (c) {
         await db.from('site_visitor_links').upsert({ visitor_id, client_id: clientId, source: 'email_link' }, { onConflict: 'visitor_id', ignoreDuplicates: true });
         if (!c.visitor_id) await db.from('crm_clients').update({ visitor_id }).eq('id', clientId);

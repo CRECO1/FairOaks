@@ -119,10 +119,12 @@ const FormAutofillReview = dynamic(() => import('@/components/crm/FormAutofillRe
 import SiteActivity from '@/components/crm/SiteActivity';
 import { fetchAll } from '@/lib/campaign-engagement';
 import { segmentOf, SEGMENTS, SEGMENT_LABEL, type Segment } from '@/lib/contact-segment';
-import { groupDuplicates, buildMatchIndex, addToMatchIndex, findMatches, MATCH_REASON, type MatchKind, type ContactMatch as DupMatch, type MatchContact } from '@/lib/contact-match';
+import { groupDuplicates, buildMatchIndex, addToMatchIndex, findMatches, pairKey, MATCH_REASON, type ContactMatch as DupMatch, type MatchContact } from '@/lib/contact-match';
 import { reachCounts } from '@/lib/contact-reach';
 import { heldBackNow } from '@/lib/campaign-delivery';
-import { AlreadyOnFile, DeliveryCards, DeliveryLine, HeldBackList, ImportReviewWindow, MergeOffNote, type ImportReview } from '@/components/crm/ContactQuality';
+import { AlreadyOnFile, DeliveryCards, DeliveryLine, HeldBackList, ImportReviewWindow, type ImportReview } from '@/components/crm/ContactQuality';
+import { MergeContactsWindow, type MergeGroup } from '@/components/crm/MergeContacts';
+import { ContactsToComplete } from '@/components/crm/ContactsToComplete';
 import type { EmailNote } from '@/lib/contact-email-check';
 import { specForForm, type LoiSpec } from '@/lib/loi-spec';
 import { deriveSide } from '@/lib/representation-side';
@@ -1196,8 +1198,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [showAddClient, setShowAddClient] = useState(false);
   // Merge-duplicates tool: clusters detected from the loaded contacts + which survives.
   const [showMergeModal, setShowMergeModal] = useState(false);
-  const [mergeClusters, setMergeClusters] = useState<{ key: string; kind: MatchKind; strong: boolean; members: Client[]; survivorId: string }[]>([]);
-  const [mergeBusy, setMergeBusy] = useState<string | null>(null);
+  const [mergeClusters, setMergeClusters] = useState<MergeGroup<Client>[]>([]);
+  const [mergeOpening, setMergeOpening] = useState(false);
+  // "Contacts to complete": the cards worth filling in first (components/crm/ContactsToComplete.tsx).
+  const [showToComplete, setShowToComplete] = useState(false);
+  const [copilotPrefill, setCopilotPrefill] = useState<{ text: string; n: number } | null>(null);
   const [showInvite, setShowInvite] = useState(false);
   const [editClient, setEditClient] = useState<Client | null>(null);
   const [ec, setEc] = useState({ first_name: '', last_name: '', business_name: '', email: '', extra_emails: [] as string[], phone: '', cell_phone: '', address: '', city: '', state: '', zip: '', brokerage: '', license: '', budget: '', size_range: '', asset_types: [] as string[], type: 'Buyer' as Client['type'], tags: [] as string[], lead_source: '', notes: '', lease_expiration_date: '', lxp_follow_up_days: null as number | null, birthday: '' });
@@ -3226,52 +3231,58 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     showToast(`${count} contact${count !== 1 ? 's' : ''} deleted.`);
   }
 
-  // Scan the loaded contacts for duplicates (same email, or same first+last name) and open
-  // the merge review. Works off `clients` (which holds every contact), so it's accurate.
-  function openMergeDuplicates() {
-    // Don't scan a half-loaded list — that would wrongly report "no duplicates."
+  // Scan the loaded contacts for duplicates and open the merge window. Works off `clients` (which holds every contact).
+  // The matching rules live in src/lib/contact-match.ts (shared with Add contact, the import and the contact picker);
+  // the window, the preview and the merge itself are in components/crm/MergeContacts.tsx and /api/crm/merge-contacts.
+  async function openMergeDuplicates() {
+    // Don't scan a half-loaded list: that would wrongly report "no duplicates."
     if (clients.length === 0 || (contactsTotal > 0 && clients.length < contactsTotal)) {
-      showToast(`Contacts are still loading (${clients.length}${contactsTotal ? ` of ${contactsTotal}` : ''}) — give it a moment and try again.`);
+      showToast(`Contacts are still loading (${clients.length}${contactsTotal ? ` of ${contactsTotal}` : ''}). Give it a moment and try again.`);
       return;
     }
-    // Which card to keep by default: the one with an email, then the fuller, more recently used one. The person can change it.
-    const score = (c: Client) => (c.email || (c.extra_emails ?? []).length ? 100 : 0)
-      + ['phone', 'cell_phone', 'business_name', 'address', 'notes'].filter(f => String((c as unknown as Record<string, unknown>)[f] ?? '').trim()).length
-      + (c.tags?.length ?? 0) * 0.1 + (c.last_touched_at ? 5 : 0);
-    // The matching rules live in src/lib/contact-match.ts (shared with Add contact, the import and the contact picker).
-    // Only cards of this workspace are compared, so a merge can never be offered across workspaces.
-    const pool = clients.filter(c => !c.business_unit || c.business_unit === businessUnit);
-    const out: typeof mergeClusters = groupDuplicates(pool).map(g => ({
-      key: g.key, kind: g.kind, strong: g.strong, members: g.members,
-      survivorId: [...g.members].sort((x, y) => score(y) - score(x))[0].id,
-    }));
-    setMergeClusters(out);
-    setShowMergeModal(true);
-  }
-
-  async function mergeCluster(cluster: (typeof mergeClusters)[number]) {
-    const dupIds = cluster.members.map(m => m.id).filter(id => id !== cluster.survivorId);
-    if (dupIds.length === 0) return;
-    setMergeBusy(cluster.key);
+    if (mergeOpening) return;
+    setMergeOpening(true);
+    // Pairs someone has already said are different people are not suggested again.
+    let notDuplicates = new Set<string>();
     try {
       const res = await fetch('/api/crm/merge-contacts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}) },
-        body: JSON.stringify({ primaryId: cluster.survivorId, dupIds }),
+        body: JSON.stringify({ action: 'pairs' }),
       });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) { showToast(j.error ?? 'Merge failed'); setMergeBusy(null); return; }
-      const keptName = `${cluster.members.find(m => m.id === cluster.survivorId)?.first_name ?? ''} ${cluster.members.find(m => m.id === cluster.survivorId)?.last_name ?? ''}`.trim();
-      setClients(prev => prev
-        .filter(c => !dupIds.includes(c.id))
-        .map(c => (c.id === cluster.survivorId && j.primary ? { ...c, ...j.primary } : c)));
-      setContactsTotal(t => Math.max(0, t - dupIds.length));
-      setMergeClusters(prev => prev.filter(cl => cl.key !== cluster.key));
-      showToast(`Merged ${dupIds.length + 1} records into ${keptName || 'the survivor'} ✓`);
+      if (!res.ok) throw new Error(String(res.status));
+      notDuplicates = new Set((((await res.json()).pairs ?? []) as [string, string][]).map(([x, y]) => pairKey(x, y)));
     } catch {
-      showToast('Network error during merge');
+      setMergeOpening(false);
+      showToast('The duplicates list could not be opened just now. Please try again.');
+      return;
     }
-    setMergeBusy(null);
+    // Only cards of this workspace are compared, so a merge can never be offered across workspaces.
+    const pool = clients.filter(c => !c.business_unit || c.business_unit === businessUnit);
+    setMergeClusters(groupDuplicates(pool, notDuplicates).map(g => ({ key: g.key, kind: g.kind, strong: g.strong, members: g.members })));
+    setMergeOpening(false);
+    setShowMergeModal(true);
+  }
+
+  // Details typed on the "Contacts to complete" list. Saved the same way the card's own Edit does (as the signed-in person).
+  async function saveContactDetails(c: Client, patch: Record<string, string>): Promise<string | null> {
+    const { data, error } = await supabase.from('crm_clients').update(patch).eq('id', c.id).select('id, email, phone, cell_phone, first_name, last_name, business_name').maybeSingle();
+    if (error) return error.code === '23505' ? `Another card already has this email address. Open that card instead${isSuperAdmin ? ', or use Merge dupes' : ''}.` : 'That could not be saved. Please try again.';
+    if (!data) return 'That could not be saved: this card is not yours to edit.';
+    const saved = data as Partial<Client>;   // as the database stored it (it tidies phone numbers and names)
+    setClients(prev => prev.map(x => (x.id === c.id ? { ...x, ...saved } : x)));
+    setActiveClient(prev => (prev && prev.id === c.id ? { ...prev, ...saved } : prev));
+    showToast('Saved to the card');
+    return null;
+  }
+
+  // A merge went through on the server: the duplicate card is gone and the kept card has its details and records.
+  function contactsMerged(kept: Record<string, unknown>, dupId: string) {
+    const keptId = String(kept.id ?? '');
+    setClients(prev => prev.filter(c => c.id !== dupId).map(c => (c.id === keptId ? ({ ...c, ...kept } as Client) : c)));
+    setContactsTotal(t => Math.max(0, t - 1));
+    setSelectedClientIds(prev => { if (!prev.has(dupId)) return prev; const next = new Set(prev); next.delete(dupId); return next; });
+    setActiveClient(prev => (!prev ? prev : prev.id === dupId ? null : prev.id === keptId ? ({ ...prev, ...kept } as Client) : prev));
   }
 
   function openEditClient(c: Client) {
@@ -7088,7 +7099,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   {selectedClientIds.size} selected
                 </span>
               )}
-              {isSuperAdmin && <button className="crm-btn crm-btn-ghost crm-btn-sm" onClick={openMergeDuplicates} title="Find and merge duplicate contacts" style={{ fontSize: 13 }}>⧉ Merge dupes</button>}
+              {isSuperAdmin && <button className="crm-btn crm-btn-ghost crm-btn-sm" onClick={openMergeDuplicates} disabled={mergeOpening} title="Find and merge duplicate contacts" style={{ fontSize: 13 }}>{mergeOpening ? 'Looking…' : '⧉ Merge dupes'}</button>}
               <button className="crm-btn crm-btn-ghost crm-btn-sm" onClick={() => importFileRef.current?.click()} title="Import from XLSX or CSV" style={{ fontSize: 13 }}>⬆ Import</button>
               <button className="crm-btn crm-btn-gold" onClick={() => setShowAddClient(true)}>+ Add Client</button>
             </div>
@@ -8087,6 +8098,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     needsTouchOnly={needsTouchOnly} setNeedsTouchOnly={setNeedsTouchOnly} needsTouchIds={needsTouchIds}
                     noInfoOnly={noInfoOnly} setNoInfoOnly={setNoInfoOnly}
                     mailOnly={mailOnly} setMailOnly={setMailOnly}
+                    onToComplete={() => setShowToComplete(true)}
                     heldOnly={heldOnly} setHeldOnly={setHeldOnly}
                     campaignOnly={contactCampaignOnly} setCampaignOnly={setContactCampaignOnly}
                     dealOnly={contactDealOnly} setDealOnly={setContactDealOnly}
@@ -16183,70 +16195,21 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         }} />
       )}
 
-      {/* ── Merge Duplicates Modal ── */}
+      {showToComplete && (
+        <ContactsToComplete
+          contacts={clients.filter(c => !c.business_unit || c.business_unit === businessUnit)}
+          deals={deals}
+          token={session?.access_token}
+          onClose={() => setShowToComplete(false)}
+          onOpenCard={c => { setShowToComplete(false); setPage('contacts'); setActiveClient(c); }}
+          onSave={saveContactDetails}
+          onAskCopilot={q => { setShowToComplete(false); setCopilotPrefill(prev => ({ text: q, n: (prev?.n ?? 0) + 1 })); setAssistantOpen(true); }}
+        />
+      )}
+
+      {/* ── Merge duplicates (components/crm/MergeContacts.tsx) ── */}
       {showMergeModal && (
-        <div className="overlay" onClick={e => { if (e.target === e.currentTarget) setShowMergeModal(false); }}>
-          <div className="modal" style={{ maxWidth: 660, width: '94vw', maxHeight: '86vh', display: 'flex', flexDirection: 'column', padding: 0 }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '18px 22px', background: '#111', color: '#fff', borderRadius: '12px 12px 0 0' }}>
-              <div>
-                <div style={{ fontFamily: "'Cormorant Garamond',serif", fontSize: 20, fontWeight: 700 }}>Merge duplicate contacts</div>
-                <div style={{ fontSize: 12.5, color: 'rgba(255,255,255,.6)', marginTop: 2 }}>{mergeClusters.length} group{mergeClusters.length === 1 ? '' : 's'} found</div>
-              </div>
-              <button onClick={() => setShowMergeModal(false)} aria-label="Close" style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.6)', fontSize: 22, cursor: 'pointer', lineHeight: 1 }}>✕</button>
-            </div>
-            <div style={{ overflowY: 'auto', padding: 20, flex: 1 }}>
-              {mergeClusters.length === 0 ? (
-                <div style={{ textAlign: 'center', padding: '40px 20px', color: 'var(--k-6b7280)' }}>
-                  <div style={{ fontSize: 40, marginBottom: 10 }}>✨</div>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--k-111)' }}>No duplicates found</div>
-                  <div style={{ fontSize: 13, marginTop: 4 }}>No two cards share an email, a name and company, or a name and phone number.</div>
-                </div>
-              ) : (
-                <>
-                  <MergeOffNote />
-                  <p style={{ fontSize: 13, color: 'var(--k-6b7280)', marginTop: 0, marginBottom: 16 }}>
-                    Cards that share an email, a name and company, or a name and phone number are listed first. &ldquo;Possible&rdquo; groups share only a name or a company, so look before deciding. Two people on one office line are never grouped.
-                  </p>
-                  {mergeClusters.map(cl => (
-                    <div key={cl.key} style={{ border: '1px solid var(--k-e5e7eb)', borderRadius: 10, padding: 12, marginBottom: 12, background: 'var(--k-fff)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 8 }}>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--k-111)', display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{`${cl.members[0].first_name ?? ''} ${cl.members[0].last_name ?? ''}`.trim() || cl.members[0].business_name}</span>
-                          <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, padding: '2px 7px', borderRadius: 8, background: cl.strong ? 'var(--k-dcfce7)' : 'var(--k-eef2f7)', color: cl.strong ? 'var(--k-166534)' : 'var(--k-475569)' }}>{cl.strong ? MATCH_REASON[cl.kind] : `possible: ${MATCH_REASON[cl.kind]}`}</span>
-                        </div>
-                        <button className="crm-btn crm-btn-ghost crm-btn-sm" disabled title="Merging is switched off while it is rebuilt" onClick={() => mergeCluster(cl)} style={{ flexShrink: 0, opacity: 0.55, cursor: 'not-allowed' }}>
-                          {mergeBusy === cl.key ? 'Merging…' : 'Merge is off'}
-                        </button>
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {cl.members.map(m => {
-                          const keep = cl.survivorId === m.id;
-                          return (
-                            <label key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 9px', borderRadius: 8, cursor: 'pointer', background: keep ? 'var(--k-fffbf2)' : 'var(--k-f9fafb)', border: `1px solid ${keep ? '#f0d9a8' : 'var(--k-f1f5f9)'}` }}>
-                              <input type="radio" name={`survivor-${cl.key}`} checked={keep} onChange={() => setMergeClusters(prev => prev.map(x => x.key === cl.key ? { ...x, survivorId: m.id } : x))} style={{ accentColor: '#c9922c', flexShrink: 0 }} />
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {`${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() || m.business_name || '(no name)'}{m.business_name && `${`${m.first_name ?? ''} ${m.last_name ?? ''}`.trim() ? ` · ${m.business_name}` : ''}`}
-                                </div>
-                                <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                  {m.email || 'no email'} · {m.type}{m.tags?.length ? ` · ${m.tags.length} tag${m.tags.length === 1 ? '' : 's'}` : ''}
-                                </div>
-                              </div>
-                              {keep && <span style={{ flexShrink: 0, fontSize: 10.5, fontWeight: 700, textTransform: 'uppercase', color: 'var(--k-92400e)', background: 'var(--k-fef3c7)', borderRadius: 6, padding: '2px 7px' }}>keep</span>}
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
-            <div style={{ padding: '12px 20px', borderTop: '1px solid var(--k-eee)', display: 'flex', justifyContent: 'flex-end' }}>
-              <button className="crm-btn crm-btn-ghost" onClick={() => setShowMergeModal(false)}>Done</button>
-            </div>
-          </div>
-        </div>
+        <MergeContactsWindow groups={mergeClusters} token={session?.access_token} onClose={() => setShowMergeModal(false)} onMerged={contactsMerged} toast={showToast} />
       )}
 
       {showBulkEnrollModal && (
@@ -16305,6 +16268,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         <AssistantPanel
           token={session?.access_token}
           userId={profile?.id}
+          prefill={copilotPrefill}
           onClose={() => setAssistantOpen(false)}
           onRefresh={scope => { if (scope === 'drive') { window.dispatchEvent(new Event('crm:drive-updated')); return; } if (!profile) return; if (scope === 'deals') loadDeals(profile); else loadClients(profile); }}
           onOpenRecord={(kind, id, tab) => {

@@ -214,12 +214,3 @@ export function HeldBackList({ people, canRelease, released, onRelease }: {
     </div>
   );
 }
-
-/** The amber note at the top of the Merge duplicates window while merging is switched off. */
-export function MergeOffNote() {
-  return (
-    <div role="note" style={{ fontSize: 13, color: 'var(--k-92400e)', background: 'var(--k-fef3c7)', border: '1px solid var(--c-warn-line)', borderRadius: 10, padding: '10px 12px', marginBottom: 14, lineHeight: 1.45 }}>
-      <b>Merging is switched off for now.</b> The old merge did not move every record linked to a card (emails, calls, texts, campaign history), so it is being rebuilt. You can still review the groups below; nothing here changes a contact.
-    </div>
-  );
-}

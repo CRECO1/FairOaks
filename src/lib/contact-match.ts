@@ -35,7 +35,9 @@ export const MATCH_REASON: Record<MatchKind, string> = {
 };
 
 const txt = (v: unknown) => (typeof v === 'string' ? v : '');
-const PLACEHOLDER_NAME = /^(notavailable|unknown|na|none|noname|tbd)$/;
+// Words typed (or filled in by a web form) where a name or a company should be. They are not a name: two cards that share
+// only "Not available" or "Brochure request" have nothing in common.
+const PLACEHOLDER_NAME = /^(notavailable|unavailable|notprovided|unknown|na|none|noname|tbd|brochurerequest)$/;
 // Dropped from the END of a company name only ("Smith Co" and "Smith" are the same firm; "Co-op Bank" keeps its "co").
 const COMPANY_SUFFIX = new Set(['llc', 'lc', 'lp', 'llp', 'lllp', 'ltd', 'inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'pllc', 'plc', 'pc']);
 
@@ -65,7 +67,7 @@ export function companyKey(c: MatchContact): string {
   if (words[0] === 'the') words.shift();
   while (words.length > 1 && COMPANY_SUFFIX.has(words[words.length - 1])) words.pop();
   const key = words.join('');
-  return key.length >= 4 ? key : '';
+  return key.length >= 4 && !PLACEHOLDER_NAME.test(key) ? key : '';
 }
 
 /** Ten-digit numbers only, so "(210) 555-1234", "210.555.1234" and "+1 210 555 1234" are one number. */

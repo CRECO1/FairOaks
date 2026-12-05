@@ -20,11 +20,20 @@ async function handle(req: NextRequest, act: boolean) {
   if (!token) return new Response('<h2>Invalid link</h2>', { headers: { 'Content-Type': 'text/html' }, status: 400 });
 
   const supabase = createClient(SUPABASE_URL, SERVICE_KEY);
-  const { data: client } = await supabase
+  let { data: client } = await supabase
     .from('crm_clients')
     .select('id, business_unit')
     .eq('unsubscribe_token', token)
-    .single();
+    .maybeSingle();
+  // The card this link was sent to may have been merged into another one since (supabase/contact-merge-2026-12.sql keeps
+  // the merged-away card's code). The link must still work: it unsubscribes the card that person now is.
+  if (!client) {
+    const { data: merged } = await supabase.from('crm_contact_merges').select('keeper').eq('dup_unsubscribe_token', token).order('merged_at', { ascending: false }).limit(1).maybeSingle();
+    if (merged?.keeper) {
+      const kept = await supabase.from('crm_clients').select('id, business_unit').eq('id', merged.keeper).maybeSingle();
+      client = kept.data;
+    }
+  }
 
   if (!client) {
     return new Response(`<!DOCTYPE html><html><body style="font-family:sans-serif;text-align:center;padding:60px"><h2>Link not found</h2><p>This unsubscribe link is invalid or has already been used.</p></body></html>`, { headers: { 'Content-Type': 'text/html' }, status: 404 });

@@ -1,0 +1,1492 @@
+{
+  "read_at": "2026-12-05T00:27:17.244Z",
+  "note": "Structure only (catalog reads). No contact data. Unique rules of the tables that hold a contact id without a declared link (note history, notifications, drafts, tag-review skips, send-later emails, website events, the engagement cache) were added the same day from the structure-only copy of the live database.",
+  "foreign_keys": [
+    {
+      "table": "crm_action_plan_enrollments",
+      "name": "crm_action_plan_enrollments_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_action_plan_sends",
+      "name": "crm_action_plan_sends_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_activity",
+      "name": "crm_activity_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_call_log",
+      "name": "crm_call_log_contact_id_fkey",
+      "columns": [
+        "contact_id"
+      ],
+      "on_delete": "set null"
+    },
+    {
+      "table": "crm_campaign_enrollments",
+      "name": "crm_campaign_enrollments_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_campaign_sends",
+      "name": "crm_campaign_sends_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_client_activities",
+      "name": "crm_client_activities_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_client_docs",
+      "name": "crm_client_docs_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_contact_lock_exceptions",
+      "name": "crm_contact_lock_exceptions_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_deal_emails",
+      "name": "crm_deal_emails_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_deals",
+      "name": "crm_deals_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "restrict"
+    },
+    {
+      "table": "crm_drive_doc_links",
+      "name": "crm_drive_doc_links_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_lead_sla_alerts",
+      "name": "crm_lead_sla_alerts_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_listing_contacts",
+      "name": "crm_listing_contacts_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_need_matches",
+      "name": "crm_need_matches_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_owner_reports",
+      "name": "crm_owner_reports_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_property_tenants",
+      "name": "crm_property_tenants_contact_id_fkey",
+      "columns": [
+        "contact_id"
+      ],
+      "on_delete": "set null"
+    },
+    {
+      "table": "crm_prospective_properties",
+      "name": "crm_prospective_properties_contact_id_fkey",
+      "columns": [
+        "contact_id"
+      ],
+      "on_delete": "set null"
+    },
+    {
+      "table": "crm_prospective_properties",
+      "name": "crm_prospective_properties_owner_client_id_fkey",
+      "columns": [
+        "owner_client_id"
+      ],
+      "on_delete": "set null"
+    },
+    {
+      "table": "crm_secure_requests",
+      "name": "crm_secure_requests_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_tasks",
+      "name": "crm_tasks_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "crm_text_messages",
+      "name": "crm_text_messages_contact_id_fkey",
+      "columns": [
+        "contact_id"
+      ],
+      "on_delete": "set null"
+    },
+    {
+      "table": "email_lead_imports",
+      "name": "email_lead_imports_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "set null"
+    },
+    {
+      "table": "email_tracking_events",
+      "name": "email_tracking_events_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "site_contact_alerts",
+      "name": "site_contact_alerts_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    },
+    {
+      "table": "site_visitor_links",
+      "name": "site_visitor_links_client_id_fkey",
+      "columns": [
+        "client_id"
+      ],
+      "on_delete": "cascade"
+    }
+  ],
+  "id_columns": [
+    {
+      "table": "crm_action_plan_enrollments",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_action_plan_sends",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_activity",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_call_log",
+      "column": "contact_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_calls",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_campaign_enrollments",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_campaign_sends",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_client_activities",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_client_activities",
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_client_docs",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_contact_lock_exceptions",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_deal_emails",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_deal_meetings",
+      "column": "attendee_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_deals",
+      "column": "additional_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_deals",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_deals",
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_drive_doc_links",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_form_submissions",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_lead_sla_alerts",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_listing_contacts",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_listing_vendors",
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_listings",
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_need_matches",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_owner_reports",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_property_tenants",
+      "column": "contact_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_property_tenants",
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "crm_prospective_properties",
+      "column": "contact_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_prospective_properties",
+      "column": "owner_client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_secure_requests",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_tasks",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "crm_text_messages",
+      "column": "contact_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "email_lead_imports",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "email_tracking_events",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "office_suites",
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid"
+    },
+    {
+      "table": "site_contact_alerts",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    },
+    {
+      "table": "site_visitor_links",
+      "column": "client_id",
+      "data_type": "uuid",
+      "udt_name": "uuid"
+    }
+  ],
+  "card_columns": [
+    {
+      "column": "id",
+      "data_type": "uuid",
+      "udt_name": "uuid",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "agent_id",
+      "data_type": "uuid",
+      "udt_name": "uuid",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "first_name",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": false
+    },
+    {
+      "column": "last_name",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "email",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "phone",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "type",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "notes",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "created_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "assigned_agent_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "business_name",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "brokerage",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "license",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "cell_phone",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "address",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "city",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "state",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "zip",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "budget",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "asset_types",
+      "data_type": "ARRAY",
+      "udt_name": "_text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "size_range",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "last_touched_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "extra_emails",
+      "data_type": "ARRAY",
+      "udt_name": "_text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "unsubscribed_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "unsubscribe_token",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "tags",
+      "data_type": "ARRAY",
+      "udt_name": "_text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "lead_source",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "business_unit",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "lease_expiration_date",
+      "data_type": "date",
+      "udt_name": "date",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "review_requested_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "birthday",
+      "data_type": "date",
+      "udt_name": "date",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "lxp_follow_up_days",
+      "data_type": "smallint",
+      "udt_name": "int2",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "prospect_status",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": true
+    },
+    {
+      "column": "is_shared",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "org_id",
+      "data_type": "uuid",
+      "udt_name": "uuid",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "lxp_prospected_for",
+      "data_type": "date",
+      "udt_name": "date",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_size_min",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_size_max",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_price_min",
+      "data_type": "bigint",
+      "udt_name": "int8",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_price_max",
+      "data_type": "bigint",
+      "udt_name": "int8",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_submarkets",
+      "data_type": "ARRAY",
+      "udt_name": "_text",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "tagged_contact_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "utm_source",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "utm_medium",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "utm_campaign",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "utm_term",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "utm_content",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "referrer",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "landing_page",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "page_path",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "page_title",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "surface",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "geo",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "device",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "channel",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "lead_site",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "journey",
+      "data_type": "jsonb",
+      "udt_name": "jsonb",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "time_on_site_sec",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "page_views",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "visitor_id",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "visit_count",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "first_touch",
+      "data_type": "jsonb",
+      "udt_name": "jsonb",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "click_ids",
+      "data_type": "jsonb",
+      "udt_name": "jsonb",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "env",
+      "data_type": "jsonb",
+      "udt_name": "jsonb",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "lead_hold",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "lead_hold_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "lead_released_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_deal_type",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_rate_max",
+      "data_type": "numeric",
+      "udt_name": "numeric",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_move_in_by",
+      "data_type": "date",
+      "udt_name": "date",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_must_haves",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "req_active",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "req_auto_match",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "req_last_matched_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "tagged_listing_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "targeted_listing_ids",
+      "data_type": "ARRAY",
+      "udt_name": "_uuid",
+      "is_nullable": "NO",
+      "has_default": true
+    },
+    {
+      "column": "targeted_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
+      "column": "second_touch_drafted_at",
+      "data_type": "timestamp with time zone",
+      "udt_name": "timestamptz",
+      "is_nullable": "YES",
+      "has_default": false
+    }
+  ],
+  "unique_indexes": [
+    {
+      "table": "crm_action_plan_enrollments",
+      "name": "crm_action_plan_enrollments_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_action_plan_enrollments_pkey ON public.crm_action_plan_enrollments USING btree (id)"
+    },
+    {
+      "table": "crm_action_plan_enrollments",
+      "name": "crm_action_plan_enrollments_plan_id_client_id_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_action_plan_enrollments_plan_id_client_id_key ON public.crm_action_plan_enrollments USING btree (plan_id, client_id)"
+    },
+    {
+      "table": "crm_action_plan_sends",
+      "name": "crm_action_plan_sends_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_action_plan_sends_pkey ON public.crm_action_plan_sends USING btree (id)"
+    },
+    {
+      "table": "crm_activity",
+      "name": "crm_activity_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_activity_pkey ON public.crm_activity USING btree (id)"
+    },
+    {
+      "table": "crm_call_log",
+      "name": "crm_call_log_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_call_log_pkey ON public.crm_call_log USING btree (id)"
+    },
+    {
+      "table": "crm_call_log",
+      "name": "idx_call_log_source_external",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX idx_call_log_source_external ON public.crm_call_log USING btree (source, external_id) WHERE (external_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_calls",
+      "name": "crm_calls_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_calls_pkey ON public.crm_calls USING btree (id)"
+    },
+    {
+      "table": "crm_calls",
+      "name": "crm_calls_provider_extid_uidx",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_calls_provider_extid_uidx ON public.crm_calls USING btree (provider, external_call_id) WHERE (external_call_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_campaign_enrollments",
+      "name": "crm_campaign_enrollments_campaign_id_client_id_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_campaign_enrollments_campaign_id_client_id_key ON public.crm_campaign_enrollments USING btree (campaign_id, client_id)"
+    },
+    {
+      "table": "crm_campaign_enrollments",
+      "name": "crm_campaign_enrollments_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_campaign_enrollments_pkey ON public.crm_campaign_enrollments USING btree (id)"
+    },
+    {
+      "table": "crm_campaign_sends",
+      "name": "crm_campaign_sends_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_campaign_sends_pkey ON public.crm_campaign_sends USING btree (id)"
+    },
+    {
+      "table": "crm_campaign_sends",
+      "name": "idx_campaign_sends_tracking_id",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX idx_campaign_sends_tracking_id ON public.crm_campaign_sends USING btree (tracking_id) WHERE (tracking_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_client_activities",
+      "name": "crm_client_activities_call_log_uniq",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_client_activities_call_log_uniq ON public.crm_client_activities USING btree (call_log_id) WHERE (call_log_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_client_activities",
+      "name": "crm_client_activities_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_client_activities_pkey ON public.crm_client_activities USING btree (id)"
+    },
+    {
+      "table": "crm_client_activities",
+      "name": "crm_client_activities_sheet_note_uniq",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_client_activities_sheet_note_uniq ON public.crm_client_activities USING btree (client_id, sheet_doc_id) WHERE (sheet_doc_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_client_docs",
+      "name": "crm_client_docs_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_client_docs_pkey ON public.crm_client_docs USING btree (id)"
+    },
+    {
+      "table": "crm_clients",
+      "name": "crm_clients_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_clients_pkey ON public.crm_clients USING btree (id)"
+    },
+    {
+      "table": "crm_clients",
+      "name": "crm_clients_unsubscribe_token_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_clients_unsubscribe_token_key ON public.crm_clients USING btree (unsubscribe_token)"
+    },
+    {
+      "table": "crm_clients",
+      "name": "idx_crm_clients_email_bu",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX idx_crm_clients_email_bu ON public.crm_clients USING btree (lower(email), business_unit) WHERE ((email IS NOT NULL) AND (email <> ''::text))"
+    },
+    {
+      "table": "crm_contact_lock_exceptions",
+      "name": "crm_contact_lock_exceptions_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_contact_lock_exceptions_pkey ON public.crm_contact_lock_exceptions USING btree (client_id, user_id)"
+    },
+    {
+      "table": "crm_deal_emails",
+      "name": "crm_deal_emails_gmail_msg_uniq",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_deal_emails_gmail_msg_uniq ON public.crm_deal_emails USING btree (deal_id, gmail_message_id) WHERE (gmail_message_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_deal_emails",
+      "name": "crm_deal_emails_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_deal_emails_pkey ON public.crm_deal_emails USING btree (id)"
+    },
+    {
+      "table": "crm_deal_meetings",
+      "name": "crm_deal_meetings_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_deal_meetings_pkey ON public.crm_deal_meetings USING btree (id)"
+    },
+    {
+      "table": "crm_deals",
+      "name": "crm_deals_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_deals_pkey ON public.crm_deals USING btree (id)"
+    },
+    {
+      "table": "crm_drive_doc_links",
+      "name": "crm_drive_doc_links_client_uq",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_drive_doc_links_client_uq ON public.crm_drive_doc_links USING btree (doc_id, client_id) WHERE (client_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_drive_doc_links",
+      "name": "crm_drive_doc_links_deal_uq",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_drive_doc_links_deal_uq ON public.crm_drive_doc_links USING btree (doc_id, deal_id) WHERE (deal_id IS NOT NULL)"
+    },
+    {
+      "table": "crm_drive_doc_links",
+      "name": "crm_drive_doc_links_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_drive_doc_links_pkey ON public.crm_drive_doc_links USING btree (id)"
+    },
+    {
+      "table": "crm_email_drafts",
+      "name": "crm_email_drafts_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_email_drafts_pkey ON public.crm_email_drafts USING btree (user_id, draft_key)"
+    },
+    {
+      "table": "crm_engagement_cache",
+      "name": "crm_engagement_cache_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_engagement_cache_pkey ON public.crm_engagement_cache USING btree (key)"
+    },
+    {
+      "table": "crm_form_submissions",
+      "name": "crm_form_submissions_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_form_submissions_pkey ON public.crm_form_submissions USING btree (id)"
+    },
+    {
+      "table": "crm_lead_sla_alerts",
+      "name": "crm_lead_sla_alerts_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_lead_sla_alerts_pkey ON public.crm_lead_sla_alerts USING btree (client_id, level)"
+    },
+    {
+      "table": "crm_listing_contacts",
+      "name": "crm_listing_contacts_listing_id_client_id_role_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_listing_contacts_listing_id_client_id_role_key ON public.crm_listing_contacts USING btree (listing_id, client_id, role)"
+    },
+    {
+      "table": "crm_listing_contacts",
+      "name": "crm_listing_contacts_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_listing_contacts_pkey ON public.crm_listing_contacts USING btree (id)"
+    },
+    {
+      "table": "crm_listing_vendors",
+      "name": "crm_listing_vendors_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_listing_vendors_pkey ON public.crm_listing_vendors USING btree (id)"
+    },
+    {
+      "table": "crm_listings",
+      "name": "crm_listings_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_listings_pkey ON public.crm_listings USING btree (id)"
+    },
+    {
+      "table": "crm_need_matches",
+      "name": "crm_need_matches_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_need_matches_pkey ON public.crm_need_matches USING btree (client_id, property_id)"
+    },
+    {
+      "table": "crm_note_history",
+      "name": "crm_note_history_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_note_history_pkey ON public.crm_note_history USING btree (id)"
+    },
+    {
+      "table": "crm_notifications",
+      "name": "crm_notifications_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_notifications_pkey ON public.crm_notifications USING btree (id)"
+    },
+    {
+      "table": "crm_owner_reports",
+      "name": "crm_owner_reports_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_owner_reports_pkey ON public.crm_owner_reports USING btree (id)"
+    },
+    {
+      "table": "crm_owner_reports",
+      "name": "crm_owner_reports_token_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_owner_reports_token_key ON public.crm_owner_reports USING btree (token)"
+    },
+    {
+      "table": "crm_property_tenants",
+      "name": "crm_property_tenants_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_property_tenants_pkey ON public.crm_property_tenants USING btree (id)"
+    },
+    {
+      "table": "crm_prospective_properties",
+      "name": "crm_prospective_properties_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_prospective_properties_pkey ON public.crm_prospective_properties USING btree (id)"
+    },
+    {
+      "table": "crm_scheduled_emails",
+      "name": "crm_scheduled_emails_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_scheduled_emails_pkey ON public.crm_scheduled_emails USING btree (id)"
+    },
+    {
+      "table": "crm_secure_requests",
+      "name": "crm_secure_requests_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_secure_requests_pkey ON public.crm_secure_requests USING btree (id)"
+    },
+    {
+      "table": "crm_secure_requests",
+      "name": "crm_secure_requests_token_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX crm_secure_requests_token_key ON public.crm_secure_requests USING btree (token)"
+    },
+    {
+      "table": "crm_tag_review_skips",
+      "name": "crm_tag_review_skips_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_tag_review_skips_pkey ON public.crm_tag_review_skips USING btree (source, row_id, listing_id)"
+    },
+    {
+      "table": "crm_tasks",
+      "name": "crm_tasks_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_tasks_pkey ON public.crm_tasks USING btree (id)"
+    },
+    {
+      "table": "crm_text_messages",
+      "name": "crm_text_messages_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX crm_text_messages_pkey ON public.crm_text_messages USING btree (id)"
+    },
+    {
+      "table": "crm_text_messages",
+      "name": "idx_texts_source_external",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX idx_texts_source_external ON public.crm_text_messages USING btree (source, external_id) WHERE (external_id IS NOT NULL)"
+    },
+    {
+      "table": "email_lead_imports",
+      "name": "email_lead_imports_gmail_message_id_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX email_lead_imports_gmail_message_id_key ON public.email_lead_imports USING btree (gmail_message_id)"
+    },
+    {
+      "table": "email_lead_imports",
+      "name": "email_lead_imports_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX email_lead_imports_pkey ON public.email_lead_imports USING btree (id)"
+    },
+    {
+      "table": "email_tracking_events",
+      "name": "email_tracking_events_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX email_tracking_events_pkey ON public.email_tracking_events USING btree (id)"
+    },
+    {
+      "table": "email_tracking_events",
+      "name": "email_tracking_events_tracking_id_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX email_tracking_events_tracking_id_key ON public.email_tracking_events USING btree (tracking_id)"
+    },
+    {
+      "table": "office_suites",
+      "name": "office_suites_business_unit_building_floor_suite_key_key",
+      "is_primary": false,
+      "definition": "CREATE UNIQUE INDEX office_suites_business_unit_building_floor_suite_key_key ON public.office_suites USING btree (business_unit, building, floor, suite_key)"
+    },
+    {
+      "table": "office_suites",
+      "name": "office_suites_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX office_suites_pkey ON public.office_suites USING btree (id)"
+    },
+    {
+      "table": "site_contact_alerts",
+      "name": "site_contact_alerts_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX site_contact_alerts_pkey ON public.site_contact_alerts USING btree (id)"
+    },
+    {
+      "table": "site_events",
+      "name": "site_events_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX site_events_pkey ON public.site_events USING btree (id)"
+    },
+    {
+      "table": "site_visitor_links",
+      "name": "site_visitor_links_pkey",
+      "is_primary": true,
+      "definition": "CREATE UNIQUE INDEX site_visitor_links_pkey ON public.site_visitor_links USING btree (visitor_id)"
+    }
+  ],
+  "triggers": [
+    {
+      "table": "crm_activity",
+      "name": "crm_activity_business_unit_trg",
+      "definition": "CREATE TRIGGER crm_activity_business_unit_trg BEFORE INSERT ON public.crm_activity FOR EACH ROW EXECUTE FUNCTION crm_activity_set_business_unit()",
+      "function": "crm_activity_set_business_unit"
+    },
+    {
+      "table": "crm_client_activities",
+      "name": "trg_block_agent_delete",
+      "definition": "CREATE TRIGGER trg_block_agent_delete BEFORE DELETE ON public.crm_client_activities FOR EACH ROW EXECUTE FUNCTION crm_block_agent_delete()",
+      "function": "crm_block_agent_delete"
+    },
+    {
+      "table": "crm_client_activities",
+      "name": "trg_note_history",
+      "definition": "CREATE TRIGGER trg_note_history BEFORE UPDATE ON public.crm_client_activities FOR EACH ROW EXECUTE FUNCTION crm_log_note_history('note', 'activity', '')",
+      "function": "crm_log_note_history"
+    },
+    {
+      "table": "crm_clients",
+      "name": "aa_crm_clients_lead_hold_insert",
+      "definition": "CREATE TRIGGER aa_crm_clients_lead_hold_insert BEFORE INSERT ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_clients_lead_hold_insert()",
+      "function": "crm_clients_lead_hold_insert"
+    },
+    {
+      "table": "crm_clients",
+      "name": "aa_crm_clients_lead_hold_update",
+      "definition": "CREATE TRIGGER aa_crm_clients_lead_hold_update BEFORE UPDATE ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_clients_lead_hold_update()",
+      "function": "crm_clients_lead_hold_update"
+    },
+    {
+      "table": "crm_clients",
+      "name": "aa_crm_normalize_contact",
+      "definition": "CREATE TRIGGER aa_crm_normalize_contact BEFORE INSERT OR UPDATE ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_normalize_contact()",
+      "function": "crm_normalize_contact"
+    },
+    {
+      "table": "crm_clients",
+      "name": "crm_clients_dead_email_guard",
+      "definition": "CREATE TRIGGER crm_clients_dead_email_guard BEFORE INSERT OR UPDATE OF email ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_clients_dead_email_guard()",
+      "function": "crm_clients_dead_email_guard"
+    },
+    {
+      "table": "crm_clients",
+      "name": "crm_clients_learn_dead_email",
+      "definition": "CREATE TRIGGER crm_clients_learn_dead_email AFTER UPDATE OF unsubscribed_at ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_clients_learn_dead_email()",
+      "function": "crm_clients_learn_dead_email"
+    },
+    {
+      "table": "crm_clients",
+      "name": "trg_note_history",
+      "definition": "CREATE TRIGGER trg_note_history BEFORE UPDATE ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_log_note_history('notes', 'client', 'business_unit')",
+      "function": "crm_log_note_history"
+    },
+    {
+      "table": "crm_clients",
+      "name": "zz_crm_clients_log_delete",
+      "definition": "CREATE TRIGGER zz_crm_clients_log_delete BEFORE DELETE ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_log_delete('contact')",
+      "function": "crm_log_delete"
+    },
+    {
+      "table": "crm_clients",
+      "name": "zz_crm_clients_owner_broker_only",
+      "definition": "CREATE TRIGGER zz_crm_clients_owner_broker_only BEFORE UPDATE ON public.crm_clients FOR EACH ROW EXECUTE FUNCTION crm_owner_change_broker_only()",
+      "function": "crm_owner_change_broker_only"
+    },
+    {
+      "table": "crm_deals",
+      "name": "aa_crm_deals_guard_restricted_insert",
+      "definition": "CREATE TRIGGER aa_crm_deals_guard_restricted_insert BEFORE INSERT ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_deals_guard_restricted_insert()",
+      "function": "crm_deals_guard_restricted_insert"
+    },
+    {
+      "table": "crm_deals",
+      "name": "crm_deal_stage_history_trg",
+      "definition": "CREATE TRIGGER crm_deal_stage_history_trg AFTER INSERT OR UPDATE OF stage ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_deal_stage_history_fn()",
+      "function": "crm_deal_stage_history_fn"
+    },
+    {
+      "table": "crm_deals",
+      "name": "crm_deals_auto_restrict",
+      "definition": "CREATE TRIGGER crm_deals_auto_restrict BEFORE INSERT ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_deals_auto_restrict()",
+      "function": "crm_deals_auto_restrict"
+    },
+    {
+      "table": "crm_deals",
+      "name": "crm_deals_guard_restricted",
+      "definition": "CREATE TRIGGER crm_deals_guard_restricted BEFORE UPDATE ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_deals_guard_restricted()",
+      "function": "crm_deals_guard_restricted"
+    },
+    {
+      "table": "crm_deals",
+      "name": "trg_note_history",
+      "definition": "CREATE TRIGGER trg_note_history BEFORE UPDATE ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_log_note_history('notes', 'deal', 'business_unit')",
+      "function": "crm_log_note_history"
+    },
+    {
+      "table": "crm_deals",
+      "name": "zz_crm_deals_log_delete",
+      "definition": "CREATE TRIGGER zz_crm_deals_log_delete BEFORE DELETE ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_log_delete('deal')",
+      "function": "crm_log_delete"
+    },
+    {
+      "table": "crm_deals",
+      "name": "zz_crm_deals_owner_broker_only",
+      "definition": "CREATE TRIGGER zz_crm_deals_owner_broker_only BEFORE UPDATE ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_owner_change_broker_only()",
+      "function": "crm_owner_change_broker_only"
+    },
+    {
+      "table": "crm_deals",
+      "name": "zz_crm_deals_private_only_broker",
+      "definition": "CREATE TRIGGER zz_crm_deals_private_only_broker BEFORE INSERT OR UPDATE ON public.crm_deals FOR EACH ROW EXECUTE FUNCTION crm_deals_private_only_broker()",
+      "function": "crm_deals_private_only_broker"
+    },
+    {
+      "table": "crm_tasks",
+      "name": "crm_tasks_sync_done_trg",
+      "definition": "CREATE TRIGGER crm_tasks_sync_done_trg BEFORE INSERT OR UPDATE ON public.crm_tasks FOR EACH ROW EXECUTE FUNCTION crm_tasks_sync_done()",
+      "function": "crm_tasks_sync_done"
+    },
+    {
+      "table": "office_suites",
+      "name": "trg_office_suites_updated_at",
+      "definition": "CREATE TRIGGER trg_office_suites_updated_at BEFORE UPDATE ON public.office_suites FOR EACH ROW EXECUTE FUNCTION touch_office_suites_updated_at()",
+      "function": "touch_office_suites_updated_at"
+    }
+  ],
+  "trigger_functions": [
+    {
+      "name": "crm_clients_dead_email_guard",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_clients_dead_email_guard()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\nbegin\n  if new.email is not null and exists (\n       select 1 from public.crm_dead_emails d where d.email = lower(btrim(new.email))) then\n    new.unsubscribed_at := coalesce(new.unsubscribed_at, now());\n    if not (coalesce(new.tags, '{}') @> array['Dead Email']) then\n      new.tags := array_append(coalesce(new.tags, '{}'), 'Dead Email');\n    end if;\n  end if;\n  return new;\nend $function$\n"
+    },
+    {
+      "name": "crm_clients_lead_hold_insert",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_clients_lead_hold_insert()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare zid uuid; n int;\nbegin\n  if new.lead_hold is not true\n     and coalesce(new.lead_source, '') ~* '^(website|creco website|elkhorn|phone \\(voice bot\\)|phone call|listing alerts|crexi|loopnet|costar|42floors|zillow|realtor\\.com|email — )' then\n    select count(*), min(id::text)::uuid into n, zid from public.crm_profiles where role = 'super_admin';\n    if n = 1 then\n      new.lead_hold := true; new.lead_hold_at := now(); new.agent_id := zid;\n    end if;\n  end if;\n  return new;\nend $function$\n"
+    },
+    {
+      "name": "crm_clients_lead_hold_update",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_clients_lead_hold_update()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare zid uuid;\nbegin\n  if old.lead_hold then\n    if new.lead_hold is distinct from old.lead_hold and auth.uid() is not null and not public.crm_is_super_admin() then\n      new.lead_hold := old.lead_hold;\n    end if;\n    select id into zid from public.crm_profiles where role = 'super_admin' limit 1;\n    if new.lead_hold and new.agent_id is distinct from old.agent_id and new.agent_id is distinct from zid then\n      new.lead_hold := false;\n    end if;\n    if not new.lead_hold then new.lead_released_at := now(); end if;\n  elsif new.lead_hold and auth.uid() is not null and not public.crm_is_super_admin() then\n    new.lead_hold := false;   -- nobody else may put a contact on hold\n  end if;\n  return new;\nend $function$\n"
+    },
+    {
+      "name": "crm_clients_learn_dead_email",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_clients_learn_dead_email()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\nbegin\n  if new.email is not null and new.unsubscribed_at is not null and old.unsubscribed_at is null\n     and exists (select 1 from public.email_tracking_events t\n                  where t.client_id = new.id and t.event_type = 'bounce'\n                    and t.occurred_at > now() - interval '1 day') then\n    insert into public.crm_dead_emails (email, reason, source)\n    values (lower(btrim(new.email)), 'hard bounce', 'resend webhook')\n    on conflict (email) do nothing;\n  end if;\n  return null;\nend $function$\n"
+    },
+    {
+      "name": "crm_log_delete",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_log_delete()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  v_kind   text := tg_argv[0];                 -- 'deal' | 'contact'\n  v_uid    uuid := auth.uid();\n  v_actor  uuid;\n  v_email  text;\n  v_kids   jsonb := null;\n  v_row    jsonb := to_jsonb(old);\nbegin\n  begin\n    v_actor := v_uid;\n    if v_actor is null then\n      select id into v_actor from crm_profiles where role = 'super_admin' order by created_at limit 1;\n    end if;\n    if v_actor is null then\n      return old;                              -- nothing valid to attribute it to\n    end if;\n    select email into v_email from crm_profiles where id = v_actor;\n\n    if v_kind = 'deal' then\n      v_kids := jsonb_build_object(\n        'emails',      (select count(*) from crm_deal_emails    where deal_id = old.id),\n        'docs',        (select count(*) from crm_deal_docs      where deal_id = old.id)\n                     + (select count(*) from crm_docs           where deal_id = old.id),\n        'forms',       (select count(*) from crm_deal_forms     where deal_id = old.id),\n        'meetings',    (select count(*) from crm_deal_meetings  where deal_id = old.id),\n        'commissions', (select count(*) from crm_commissions    where deal_id = old.id)\n      );\n    end if;\n\n    insert into audit_logs (actor_id, action, target_type, target_id, metadata, org_id)\n    values (\n      v_actor,\n      v_kind || '_deleted',\n      v_kind,\n      old.id::text,\n      jsonb_strip_nulls(jsonb_build_object(\n        'actor_email', v_email,\n        'deleted_at',  now(),\n        'no_signed_in_user', case when v_uid is null then true end,\n        'row',         v_row,\n        'children',    v_kids\n      )),\n      nullif(v_row->>'org_id', '')::uuid\n    );\n  exception when others then\n    raise warning 'crm_log_delete failed for % %: %', v_kind, old.id, sqlerrm;\n  end;\n  return old;\nend;\n$function$\n"
+    },
+    {
+      "name": "crm_log_note_history",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_log_note_history()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\ndeclare\n  col      text := TG_ARGV[0];\n  etype    text := TG_ARGV[1];\n  bucol    text := coalesce(TG_ARGV[2], '');\n  old_val  text := row_to_json(OLD) ->> col;\n  new_val  text := row_to_json(NEW) ->> col;\n  buname   text := case when bucol <> '' then row_to_json(NEW) ->> bucol else null end;\n  uid      uuid := auth.uid();\nbegin\n  if old_val is not distinct from new_val then\n    return NEW;  -- note unchanged\n  end if;\n\n  -- Non-admin agents may edit but never clear a previously-filled note.\n  if uid is not null and not coalesce(public.crm_is_admin(), false)\n     and old_val is not null and length(btrim(old_val)) > 0\n     and (new_val is null or length(btrim(new_val)) = 0) then\n    raise exception 'NOTE_CLEAR_FORBIDDEN: notes can be edited but not deleted by agents';\n  end if;\n\n  insert into public.crm_note_history(entity_type, entity_id, field, previous_value, new_value, edited_by, business_unit)\n  values (etype, NEW.id, col, old_val, new_val, uid, buname);\n\n  return NEW;\nend;\n$function$\n"
+    },
+    {
+      "name": "crm_normalize_contact",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_normalize_contact()\n RETURNS trigger\n LANGUAGE plpgsql\nAS $function$\ndeclare d text; dom text;\nbegin\n  if new.first_name is not null then new.first_name := btrim(regexp_replace(new.first_name,'\\s+',' ','g')); end if;\n  if new.last_name is not null then new.last_name := btrim(regexp_replace(new.last_name,'\\s+',' ','g')); end if;\n  if new.business_name is not null then new.business_name := btrim(regexp_replace(new.business_name,'\\s+',' ','g')); end if;\n  if new.email is not null then new.email := lower(btrim(new.email)); end if;\n  if new.phone is not null and new.phone !~ '^\\s*\\+' then\n    d := regexp_replace(new.phone,'\\D','','g');\n    if d ~ '^1?\\d{10}$' then d := right(d,10); new.phone := '('||substr(d,1,3)||') '||substr(d,4,3)||'-'||substr(d,7,4); end if;\n  end if;\n  if new.cell_phone is not null and new.cell_phone !~ '^\\s*\\+' then\n    d := regexp_replace(new.cell_phone,'\\D','','g');\n    if d ~ '^1?\\d{10}$' then d := right(d,10); new.cell_phone := '('||substr(d,1,3)||') '||substr(d,4,3)||'-'||substr(d,7,4); end if;\n  end if;\n  -- A contact must always show up as something: name it from the email's company, the address itself,\n  -- or \"Unknown caller <number>\" (business_name only — merge fields keep using first/last).\n  if coalesce(new.first_name,'')='' and coalesce(new.last_name,'')='' and coalesce(new.business_name,'')='' then\n    if coalesce(new.email,'')<>'' then\n      dom := lower(split_part(new.email,'@',2));\n      if dom ~ '^(gmail|yahoo|aol|outlook|hotmail|icloud|me|msn|live|sbcglobal|att|comcast|verizon|protonmail|bellsouth|earthlink|cox|mac)\\.' or dom='' then\n        new.business_name := new.email;\n      else\n        new.business_name := initcap(replace(replace(split_part(dom,'.',1),'-',' '),'_',' '));\n      end if;\n    elsif coalesce(new.phone,'')<>'' then new.business_name := 'Unknown caller ' || new.phone;\n    elsif coalesce(new.cell_phone,'')<>'' then new.business_name := 'Unknown caller ' || new.cell_phone;\n    end if;\n  end if;\n  return new;\nend $function$\n"
+    },
+    {
+      "name": "crm_owner_change_broker_only",
+      "source": "CREATE OR REPLACE FUNCTION public.crm_owner_change_broker_only()\n RETURNS trigger\n LANGUAGE plpgsql\n SECURITY DEFINER\n SET search_path TO 'public'\nAS $function$\nbegin\n  if auth.uid() is not null and not public.crm_is_super_admin() and new.agent_id is distinct from old.agent_id then\n    new.agent_id := old.agent_id;\n  end if;\n  return new;\nend $function$\n"
+    }
+  ]
+}

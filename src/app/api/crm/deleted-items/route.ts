@@ -46,11 +46,15 @@ export async function GET(req: NextRequest) {
   });
   const dealIds = mine.filter(a => a.action === 'deal_deleted').map(a => String(a.target_id));
   const contactIds = mine.filter(a => a.action === 'contact_deleted').map(a => String(a.target_id));
-  const [liveDeals, liveContacts] = await Promise.all([
+  const [liveDeals, liveContacts, mergedAway] = await Promise.all([
     dealIds.length ? db.from('crm_deals').select('id').in('id', dealIds) : Promise.resolve({ data: [] as { id: string }[] }),
     contactIds.length ? db.from('crm_clients').select('id').in('id', contactIds) : Promise.resolve({ data: [] as { id: string }[] }),
+    // A card merged into another one was deleted on purpose, after everything on it had moved. Restoring it would bring
+    // back an empty copy of a contact that is already on file, so it is not listed (its full record is in crm_contact_merges).
+    contactIds.length ? db.from('crm_contact_merges').select('dup').in('dup', contactIds) : Promise.resolve({ data: [] as { dup: string }[] }),
   ]);
   const live = new Set([...(liveDeals.data || []), ...(liveContacts.data || [])].map(r => r.id));
+  for (const m of mergedAway.data || []) live.add(m.dup);
 
   const items = mine.filter(a => !live.has(String(a.target_id))).map(a => {
     const m = (a.metadata || {}) as Row;
@@ -95,6 +99,10 @@ export async function POST(req: NextRequest) {
   const table = kind === 'deal' ? 'crm_deals' : 'crm_clients';
   const { data: existing } = await db.from(table).select('id').eq('id', row.id as string).maybeSingle();
   if (existing) return NextResponse.json({ error: 'That one is already back.' }, { status: 409 });
+  if (kind === 'contact') {
+    const { data: merged } = await db.from('crm_contact_merges').select('id').eq('dup', row.id as string).limit(1).maybeSingle();
+    if (merged) return NextResponse.json({ error: 'This card was merged into another contact, and everything on it moved there. Restoring it would only bring back an empty copy.' }, { status: 409 });
+  }
 
   // Drop links to things that no longer exist, so the restore doesn't fail on a foreign key.
   if (kind === 'deal') {

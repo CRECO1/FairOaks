@@ -117,8 +117,10 @@ const TOOL_LABEL: Record<string, string> = {
   open_record: 'opened a record', create_deal: 'created a deal', update_deal: 'updated a deal', web_search: 'searched the web', web_fetch: 'read a web page',
 };
 
-export default function AssistantPanel({ token, userId, onClose, onNavigate, onOpenRecord, onRefresh }: {
+export default function AssistantPanel({ token, userId, prefill, onClose, onNavigate, onOpenRecord, onRefresh }: {
   token?: string;
+  /** A question to place in the box, ready to send (never sent by itself). `n` changes each time, so the same text can be offered twice. */
+  prefill?: { text: string; n: number } | null;
   /** The signed-in agent's id — keys the saved chat so two agents on one browser never share it. */
   userId?: string;
   onClose: () => void;
@@ -139,6 +141,12 @@ export default function AssistantPanel({ token, userId, onClose, onNavigate, onO
   /** The turn in progress: what the Copilot is doing right now, and the reply as it is written. */
   const [live, setLive] = useState<{ step: string; text: string } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!prefill?.text) return;
+    setInput(prefill.text);
+    const t = setTimeout(() => inputRef.current?.focus(), 60);
+    return () => clearTimeout(t);
+  }, [prefill?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const [pending, setPending] = useState<Pending[]>(() => {
     const r = restored.current;
     return r?.pending?.length && r.pendingAt && Date.now() - r.pendingAt < PENDING_KEEP_MS ? r.pending : [];

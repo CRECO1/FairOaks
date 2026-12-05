@@ -40,6 +40,8 @@ export interface ContactsViewProps {
   noInfoOnly: boolean; setNoInfoOnly: (v: boolean) => void;
   /** Only contacts with a mailing address and no email or phone (mostly owner companies from county records). */
   mailOnly: boolean; setMailOnly: (v: boolean) => void;
+  /** Opens the "Contacts to complete" list (the cards worth filling in first). */
+  onToComplete?: () => void;
   heldOnly: boolean; setHeldOnly: (v: boolean) => void;
   campaignOnly: boolean; setCampaignOnly: (v: boolean) => void;
   dealOnly: boolean; setDealOnly: (v: boolean) => void;
@@ -316,6 +318,7 @@ export default function ContactsView(p: ContactsViewProps) {
           <button onClick={() => p.setNeedsTouchOnly(!p.needsTouchOnly)} aria-pressed={p.needsTouchOnly} style={chip(p.needsTouchOnly)} title="Open deals quiet for 2+ weeks, overdue tasks, and new leads nobody has contacted">Needs a touch {n(counts.touch, p.needsTouchOnly)}</button>
           <button onClick={() => { p.setNoInfoOnly(!p.noInfoOnly); p.setMailOnly(false); }} aria-pressed={p.noInfoOnly} style={chip(p.noInfoOnly)} title="No email, no phone number and no mailing address">📵 No way to reach {n(counts.noInfo, p.noInfoOnly)}</button>
           {(counts.mailOnly > 0 || p.mailOnly) && <button onClick={() => { p.setMailOnly(!p.mailOnly); p.setNoInfoOnly(false); }} aria-pressed={p.mailOnly} style={chip(p.mailOnly)} title="A mailing address but no email or phone number, mostly owner companies from county records">✉ Mail only {n(counts.mailOnly, p.mailOnly)}</button>}
+          {p.onToComplete && <button onClick={p.onToComplete} style={{ ...chip(false), borderStyle: 'dashed' }} title="The cards worth filling in first, with free ways to find what is missing">✎ To complete…</button>}
           <button onClick={() => p.setCampaignOnly(!p.campaignOnly)} aria-pressed={p.campaignOnly} style={chip(p.campaignOnly)}>📣 In a campaign {n(counts.campaign, p.campaignOnly)}</button>
           <button onClick={() => p.setDealOnly(!p.dealOnly)} aria-pressed={p.dealOnly} style={chip(p.dealOnly)}>💼 Has a deal {n(counts.deal, p.dealOnly)}</button>
           {p.isSuperAdmin && counts.held > 0 && <button onClick={() => p.setHeldOnly(!p.heldOnly)} aria-pressed={p.heldOnly} style={chip(p.heldOnly)} title="New leads only you can see">🔒 Held {n(counts.held, p.heldOnly)}</button>}

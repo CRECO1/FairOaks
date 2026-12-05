@@ -89,4 +89,11 @@ assert.equal(pairKey('z', 'a'), 'a|z');
 const many = Array.from({ length: 45 }, (_, n) => c(`m${n}`, { business_name: 'Big National Bank' }));
 assert.equal(groupDuplicates(many).length, 0);
 
+// Words standing in for a name or a company ("Not available", "Brochure request" from the website form) are not a match.
+assert.equal(companyKey({ business_name: 'Not Available' }), '');
+assert.equal(companyKey({ business_name: 'Brochure request' }), '');
+assert.equal(companyKey({ business_name: 'Available Space Co' }), 'availablespace', 'a real company with one of those words in it still counts');
+assert.equal(nameKey({ first_name: 'Brochure', last_name: 'Request' }), '');
+assert.equal(groupDuplicates([c('p1', { business_name: 'Not available' }), c('p2', { business_name: 'NOT AVAILABLE' }), c('p3', { first_name: 'Brochure', last_name: 'Request' }), c('p4', { first_name: 'Brochure', last_name: 'Request' })]).length, 0);
+
 console.log('contact-match: ok');
