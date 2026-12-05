@@ -53,6 +53,7 @@ export function MergeContactsWindow<T extends MergeCard>({ groups, token, onClos
   const [view, setView] = useState<View | null>(null);
   const [undo, setUndo] = useState<{ group: MergeGroup<T>; at: number } | null>(null);
   const [busyGroup, setBusyGroup] = useState<string | null>(null);
+  const [done, setDone] = useState<{ keeper: string; moved: number } | null>(null);   // the merge that just went through, said plainly in the window
   const alive = useRef(true);
   // Set on every mount (React mounts twice in development), cleared when the window closes: answers that arrive later are dropped.
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -85,6 +86,7 @@ export function MergeContactsWindow<T extends MergeCard>({ groups, token, onClos
 
   const openPreview = async (g: MergeGroup<T>, dupId: string) => {
     const keeperId = keeperOf(g);
+    setDone(null);
     setView({ groupKey: g.key, keeperId, dupId, confirmed: false, merging: false });
     const r = await post({ action: 'preview', keeperId, dupId });
     if (!alive.current) return;
@@ -108,7 +110,12 @@ export function MergeContactsWindow<T extends MergeCard>({ groups, token, onClos
       .map(g => (g.key !== groupKey ? g : { ...g, members: g.members.filter(m => m.id !== dupId).map(m => (m.id === keeperId ? ({ ...m, ...kept } as T) : m)) }))
       .filter(g => g.members.length > 1));
     setView(null);
-    toast(`Merged. ${plural(Number(r.json.recordsMoved ?? 0), 'linked record')} moved to ${String(r.json.keeperName ?? 'the kept card')}.`);
+    // Said in the window itself, and to stay: a corner message that fades in three seconds reading "0 linked records moved"
+    // looked like nothing had happened (first real merge, 2026-12-04).
+    const moved = Number(r.json.recordsMoved ?? 0), keeperName = String(r.json.keeperName ?? 'the kept card');
+    setUndo(null);
+    setDone({ keeper: keeperName, moved });
+    toast(moved > 0 ? `Merged into ${keeperName}: ${plural(moved, 'linked record')} moved.` : `Merged into ${keeperName}. The duplicate card is gone.`);
     void loadCounts([keeperId]);
   };
 
@@ -119,6 +126,7 @@ export function MergeContactsWindow<T extends MergeCard>({ groups, token, onClos
     setBusyGroup(null);
     if (!r.ok) { toast(String(r.json.error ?? 'That could not be saved.')); return; }
     setList(prev => prev.filter(x => x.key !== g.key));
+    setDone(null);
     setUndo({ group: g, at: Date.now() });
   };
   const undoNotDuplicates = async () => {
@@ -244,6 +252,14 @@ export function MergeContactsWindow<T extends MergeCard>({ groups, token, onClos
           /* ───────── the list of groups ───────── */
           <>
             <div style={{ overflowY: 'auto', padding: 20, flex: 1 }}>
+              {done && (
+                <div role="status" style={{ fontSize: 13.5, lineHeight: 1.5, background: 'var(--k-dcfce7)', border: '1px solid var(--k-166534)', borderRadius: 10, padding: '10px 12px', marginBottom: 12, color: 'var(--k-166534)', overflowWrap: 'anywhere' }}>
+                  <strong>✓ Merged into {done.keeper}.</strong>{' '}
+                  {done.moved > 0
+                    ? `The duplicate card is gone. Its ${plural(done.moved, 'linked record')} and its details are now on the kept card.`
+                    : 'The duplicate card is gone. It had no linked records, so only its details (tags, notes, address and the like) came over to the kept card.'}
+                </div>
+              )}
               {undo && (
                 <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', fontSize: 13, background: 'var(--k-f9fafb)', border: '1px solid var(--k-e5e7eb)', borderRadius: 10, padding: '8px 12px', marginBottom: 12, color: 'var(--k-111)' }}>
                   <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>Marked as different people: {undo.group.members.map(titleOf).join(' / ')}. They will not be suggested again.</span>
