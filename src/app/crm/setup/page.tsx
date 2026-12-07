@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import { PASSWORD_MIN, passwordProblem } from '@/lib/login-rules';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -59,8 +60,8 @@ export default function CRMSetupPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    if (newPassword.length < 8) { setError('Password must be at least 8 characters'); return; }
-    if (newPassword !== confirmPassword) { setError('Passwords do not match'); return; }
+    const problem = passwordProblem(newPassword, confirmPassword);
+    if (problem) { setError(problem); return; }
 
     setStatus('saving');
     const { error: updateError } = await supabase.auth.updateUser({ password: newPassword });
@@ -159,7 +160,7 @@ export default function CRMSetupPage() {
             type="password"
             value={newPassword}
             onChange={e => setNewPassword(e.target.value)}
-            placeholder="At least 8 characters"
+            placeholder={`At least ${PASSWORD_MIN} characters`}
             required
             style={input}
           />

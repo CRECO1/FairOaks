@@ -14,6 +14,8 @@ import MfaChallenge from './MfaChallenge';
 import MfaSettings from './MfaSettings';
 import SettingsPage from './SettingsPage';
 import { needsSecondFactor, hasVerifiedFactor } from '@/lib/mfa';
+import { confirmDialog } from '@/lib/confirm-dialog';
+import { loginActionProblem } from '@/lib/login-rules';
 import { CRM_TOKENS_CSS } from '@/components/crm/crm-tokens-css';
 import { addDaysYmd, isDone } from '@/lib/tasks-view';
 import { waitingLine, isQuietDeal } from '@/lib/waiting-rules';
@@ -142,6 +144,7 @@ const supabase = createBrowserClient();
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Role = 'agent' | 'admin' | 'super_admin';
+type LoginRow = { id: string; email: string; name: string; role: string | null; businessUnit: string | null; hasProfile: boolean; createdAt: string | null; passwordTypedAt: string | null; paused: boolean; you: boolean };
 interface Profile { id: string; email: string; first_name: string; last_name: string; phone?: string; license?: string; role: Role; last_sign_in_at?: string; business_unit?: string; unit_locked?: boolean; email_signature?: string; daily_call_goal?: number | null; }
 
 interface Client { id: string; agent_id: string; business_unit?: string; assigned_agent_ids: string[]; tagged_contact_ids?: string[]; tagged_listing_ids?: string[]; first_name: string; last_name: string; business_name: string; email: string; extra_emails: string[]; phone: string; cell_phone: string; address: string; city: string; state: string; zip: string; brokerage: string; license: string; budget: string; size_range: string; asset_types: string[]; type: 'Buyer' | 'Seller' | 'Tenant' | 'Landlord/Investor' | 'Agent' | 'Broker'; tags: string[]; lead_source: string; notes: string; created_at: string; last_touched_at?: string; unsubscribed_at?: string | null; unsubscribe_token?: string; lease_expiration_date?: string | null; lxp_follow_up_days?: number | null; review_requested_at?: string | null; birthday?: string | null; is_shared?: boolean; lead_hold?: boolean | null; page_views?: number | null; visit_count?: number | null; time_on_site_sec?: number | null; }
@@ -1004,7 +1007,7 @@ function LoginScreen({ onLogin, brandName }: { onLogin: (s: Session) => void; br
     e.preventDefault();
     setLoading(true); setError('');
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) { setError(error.message); setLoading(false); return; }
+    if (error) { setError(/banned/i.test(error.message) ? 'This login is paused. Ask the account owner to turn it back on.' : error.message); setLoading(false); return; }
     if (data.session) onLogin(data.session);
   }
 
@@ -1064,13 +1067,15 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   // 2-step verification: a password-only session for a login that has it turned on waits for the code and is NOT let into the app.
   const [mfaPending, setMfaPending] = useState(false);
   const [showMfa, setShowMfa] = useState(false);
-  const [hasMfa, setHasMfa] = useState(true);   // assume on until the profile says otherwise (no flash of the reminder)
+  const [hasMfa, setHasMfa] = useState(false);   // true only once the session shows an authenticator registered; the buttons for it stay hidden otherwise
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false);   // the profile read failed (not: there is no profile)
   const acceptSession = useCallback((s: Session | null) => {
     if (s && needsSecondFactor(s.user, s.access_token)) { setMfaPending(true); setSession(null); setLoading(false); return; }
     setMfaPending(false); setSession(s);
   }, []);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [logins, setLogins] = useState<LoginRow[]>([]);   // owner only: /api/crm/logins
   const [deals, setDeals] = useState<Deal[]>([]);
   const [loading, setLoading] = useState(true);
   const VALID_PAGES = ['dashboard', 'deals', 'contacts', 'agents', 'calendar', 'invite', 'campaigns', 'action-plans', 'tasks', 'commissions', 'social', 'properties', 'transaction-docs', 'esign', 'calls', 'activity', 'lead-attribution', 'plaza-site', 'emails', 'teamchat', 'settings'] as const;
@@ -2284,7 +2289,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   useEffect(() => {
     if (!automation || !session) return;
     reportSecurityEvent(session.access_token, 'automation_blocked', automation);
-    void supabase.auth.signOut();
+    void supabase.auth.signOut({ scope: 'local' });   // this browser only; the person's other devices stay signed in
   }, [automation, session]);
 
   // Responsive resize listener
@@ -2307,6 +2312,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     return () => subscription.unsubscribe();
   }, [acceptSession]);
   const [mfaNagOff, setMfaNagOff] = useState(false);
+  // Owner only: the logins list behind the team screen's Paused badge and Pause button. Read fresh each time that screen opens.
+  useEffect(() => { if (page === 'agents' && profile?.role === 'super_admin') void loadLogins(); }, [page, profile?.role, session?.user.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (session) setHasMfa(hasVerifiedFactor(session.user)); }, [session?.user.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // An "@" chip in a My Drive document was clicked: open that contact or deal.
@@ -2424,7 +2431,18 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     if (!session) return;
     // Stamp last_sign_in_at from Supabase Auth into crm_profiles so Agents tab shows real data
     const authLastSignIn = session.user.last_sign_in_at ?? new Date().toISOString();
-    const { data } = await supabase.from('crm_profiles').select('*').eq('id', session.user.id).single();
+    const { data, error: profileReadError } = await supabase.from('crm_profiles').select('*').eq('id', session.user.id).maybeSingle();
+    if (profileReadError) {
+      // The read FAILED, which is not the same as "this login has no profile yet". Treating it as a first login used to
+      // show the CRM as a brand-new agent. If the sign-in system no longer knows this session (paused, or signed out
+      // everywhere), go to the sign-in screen; otherwise say so and let the person try again.
+      const { error: authError } = await supabase.auth.getUser();
+      const status = (authError as { status?: number } | null)?.status ?? 0;
+      if (authError && status >= 400 && status < 500) { await supabase.auth.signOut({ scope: 'local' }); setSession(null); setProfile(null); setLoading(false); return; }
+      setProfileLoadFailed(true); setLoading(false);
+      return;
+    }
+    setProfileLoadFailed(false);
     if (data) {
       // Only write when it actually changed. This fired on EVERY authenticated
       // page load — 9,154 writes in the window pg_stat_statements covers — while
@@ -3096,8 +3114,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gmailConnected, page]);
 
+  // Sign out on THIS device only. The bare call ends every session the person has, on every phone and computer
+  // (the library's default), which is not what a "Sign out" button on one device says. "Sign out everywhere" is its own
+  // button in Settings > Security.
   async function signOut() {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: 'local' });
     setSession(null); setProfile(null);
   }
 
@@ -4960,6 +4981,36 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     setSaving(false);
   }
 
+  // ── Logins (owner only): every login, paused or not, with or without a profile ──
+  async function loadLogins() {
+    if (!session?.access_token) return;
+    try {
+      const r = await fetch('/api/crm/logins', { headers: { Authorization: `Bearer ${session.access_token}` }, cache: 'no-store' });
+      if (!r.ok) return;
+      const j = await r.json() as { logins?: LoginRow[] };
+      setLogins(Array.isArray(j.logins) ? j.logins : []);
+    } catch { /* the cards stay as they were */ }
+  }
+  // Pause blocks sign-in and deletes nothing; Un-pause puts the login back as it was. The server checks the same rules again.
+  async function setLoginPaused(l: { id: string; label: string; role: string | null }, paused: boolean) {
+    if (!profile || !session?.access_token) return;
+    const problem = loginActionProblem({ id: profile.id, role: String(profile.role) }, { id: l.id, role: l.role }, paused ? 'pause' : 'unpause');
+    if (problem) { showToast(problem); return; }
+    const ok = await confirmDialog(
+      paused
+        ? `Pause the login for ${l.label}?\n\nThey will not be able to sign in. Nothing is deleted: their deals, contacts and history stay, and you can un-pause any time.\n\nIf they are signed in right now, what they have open can keep working for up to an hour.\n\nNo email is sent to them.`
+        : `Un-pause the login for ${l.label}?\n\nThey will be able to sign in again with the password they had.`,
+      { confirmLabel: paused ? 'Pause login' : 'Un-pause', danger: paused });
+    if (!ok) return;
+    try {
+      const res = await fetch(`/api/crm/logins/${l.id}/pause`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` }, body: JSON.stringify({ paused }) });
+      const json = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) { showToast(json.error || 'Could not change that login. Nothing was changed.'); return; }
+      showToast(paused ? `${l.label}: login paused` : `${l.label}: login un-paused`);
+    } catch { showToast('Could not reach the server. Nothing was changed.'); }
+    void loadLogins();
+  }
+
   // ── Reset agent password ──────────────────────────────────────────────────────
   async function resetAgentPassword(email: string, firstName: string) {
     if (!confirm(`Email ${firstName} a password reset link (${email})?`)) return;   // one stray tap on a phone used to send it
@@ -6230,6 +6281,15 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   );
   if (mfaPending && !session) return <MfaChallenge brandName={brand.name} onVerified={() => { void supabase.auth.getSession().then(({ data }) => { acceptSession(data.session); setLoading(true); }); }} />;
   if (!session) return <LoginScreen onLogin={s => { if (needsSecondFactor(s.user, s.access_token)) acceptSession(s); else { setSession(s); setLoading(true); } }} brandName={brand.name} />;
+  if (!profile && profileLoadFailed) return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: '#111', color: '#fff', fontFamily: 'sans-serif', padding: 24, textAlign: 'center' }}>
+      <div>The CRM could not load your profile. Nothing was changed.</div>
+      <div style={{ display: 'flex', gap: 10 }}>
+        <button onClick={() => { setProfileLoadFailed(false); setLoading(true); void loadProfile(); }} style={{ background: '#c9922c', color: '#fff', border: 'none', borderRadius: 8, padding: '10px 18px', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>Try again</button>
+        <button onClick={() => { void supabase.auth.signOut({ scope: 'local' }).then(() => { setSession(null); setProfile(null); setProfileLoadFailed(false); }); }} style={{ background: 'none', color: '#fff', border: '1px solid rgba(255,255,255,.4)', borderRadius: 8, padding: '10px 18px', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign out</button>
+      </div>
+    </div>
+  );
   if (!profile) return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh', background: '#111', color: '#fff', fontFamily: 'sans-serif' }}>Setting up your profile…</div>;
 
   // super_admin is a strict superset of admin — passes every admin gate, plus
@@ -6909,7 +6969,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               <div style={{ fontSize: 11, color: 'rgba(255,255,255,.4)' }}>{isAdmin ? 'Broker · Admin' : 'Agent'}</div>
             </div>
             <button className="crm-icon-btn" onClick={() => setPage('settings')} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.3)', cursor: 'pointer', fontSize: 15 }} title="Settings" aria-label="Settings">⚙</button>
-            <button className="crm-icon-btn" onClick={() => setShowMfa(true)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.3)', cursor: 'pointer', fontSize: 15 }} title="2-step verification" aria-label="2-step verification">🔒</button>
+            {hasMfa && <button className="crm-icon-btn" onClick={() => setShowMfa(true)} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.3)', cursor: 'pointer', fontSize: 15 }} title="Authenticator app" aria-label="Authenticator app">🔒</button>}
             <button className="crm-icon-btn" onClick={signOut} style={{ background: 'none', border: 'none', color: 'rgba(255,255,255,.3)', cursor: 'pointer', fontSize: 16 }} title="Sign out">⏻</button>
           </div>
         </div>
@@ -7086,7 +7146,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   <div style={{ fontSize: 12, color: 'var(--c-faint)' }}>{isAdmin ? 'Broker · Admin' : 'Agent'}</div>
                 </div>
                 <button onClick={() => setCrmTheme(t => (t === 'dark' ? 'light' : 'dark'))} aria-label={crmTheme === 'dark' ? 'Light theme' : 'Dark theme'} style={{ width: 44, height: 44, borderRadius: 12, border: '1px solid var(--c-line)', background: 'var(--c-surface-2)', color: 'var(--c-ink-2)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Ico n={crmTheme === 'dark' ? 'sun' : 'moon'} size={18} /></button>
-                <button onClick={() => setShowMfa(true)} aria-label="2-step verification" style={{ width: 44, height: 44, borderRadius: 12, border: '1px solid var(--c-line)', background: 'var(--c-surface-2)', cursor: 'pointer', fontSize: 16 }}>🔒</button>
+                {hasMfa && <button onClick={() => setShowMfa(true)} aria-label="Authenticator app" style={{ width: 44, height: 44, borderRadius: 12, border: '1px solid var(--c-line)', background: 'var(--c-surface-2)', cursor: 'pointer', fontSize: 16 }}>🔒</button>}
                 <button onClick={signOut} style={{ minHeight: 44, padding: '0 14px', borderRadius: 12, border: '1px solid var(--c-line)', background: 'var(--c-surface-2)', color: 'var(--c-ink)', fontWeight: 600, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' }}>Sign out</button>
               </div>
             </div>
@@ -9555,6 +9615,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 const active = agDeals.filter(d => ['Active', 'LOI', 'In Contract'].includes(d.stage)).length;
                 const closed = agDeals.filter(d => d.stage === 'Closed').length;
                 const isEditing = editingAgentId === a.id;
+                const login = logins.find(l => l.id === a.id);
                 return (
                   <div key={a.id} className="ag-card" style={{ background: 'var(--k-fff)', borderRadius: 14, padding: 22, border: `1px solid ${isEditing ? '#c9922c' : 'var(--k-e0e0e0)'}`, boxShadow: '0 1px 3px rgba(0,0,0,.05)' }}>
                     {/* Header row with avatar + name + edit toggle */}
@@ -9566,6 +9627,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         <div style={{ fontSize: 15, fontWeight: 600 }}>
                           {isEditing ? `${editAgentForm.first_name} ${editAgentForm.last_name}`.trim() || 'Editing…' : `${a.first_name} ${a.last_name}`}
                           {' '}<span style={{ fontSize: 11, padding: '2px 7px', borderRadius: 4, fontWeight: 600, background: a.role === 'super_admin' ? 'var(--k-f3e8ff)' : a.role === 'admin' ? 'var(--k-fef3c7)' : 'var(--k-e0f2fe)', color: a.role === 'super_admin' ? 'var(--k-7e22ce)' : a.role === 'admin' ? 'var(--k-92400e)' : 'var(--k-0369a1)' }}>{a.role === 'super_admin' ? 'Super Admin' : a.role === 'admin' ? 'Admin' : 'Agent'}</span>
+                          {login?.paused && <>{' '}<span style={{ fontSize: 11, padding: '2px 7px', borderRadius: 4, fontWeight: 700, background: 'var(--k-fee2e2)', color: 'var(--k-991b1b)' }}>Paused</span></>}
                         </div>
                         <div style={{ fontSize: 13, color: 'var(--k-6b7280)', marginTop: 1 }}>{isEditing ? editAgentForm.email : a.email}</div>
                       </div>
@@ -9636,8 +9698,9 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                             {(a as any).business_unit === 'commercial' ? '🏢 CRECO' : '🏡 Fair Oaks'}
                           </span>
                         </div>
-                        <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', marginBottom: 12 }}>
-                          🕐 Last login: {a.last_sign_in_at ? new Date(a.last_sign_in_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Never'}
+                        <div title="The last time the password was typed. A phone or computer that stays signed in does not move this date." style={{ fontSize: 12, color: 'var(--k-9ca3af)', marginBottom: 12 }}>
+                          {/* The owner's logins list has this straight from the sign-in system; the profile's copy is only refreshed when that person opens the CRM. */}
+                          🕐 Password last typed: {(login?.passwordTypedAt ?? a.last_sign_in_at) ? new Date((login?.passwordTypedAt ?? a.last_sign_in_at) as string).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Never'}
                         </div>
                       </>
                     )}
@@ -9649,6 +9712,14 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           onClick={() => updateAgentRole(a.id, a.first_name, a.role === 'admin' ? 'agent' : 'admin')}
                           style={{ width: '100%', padding: '7px 0', minHeight: isMobile ? 44 : undefined, fontSize: 13, fontWeight: 600, background: a.role === 'admin' ? 'var(--k-fef3c7)' : 'var(--k-f0fdf4)', color: a.role === 'admin' ? 'var(--k-92400e)' : 'var(--k-166534)', border: `1px solid ${a.role === 'admin' ? 'var(--k-fde68a)' : 'var(--k-bbf7d0)'}`, borderRadius: 6, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>
                           {a.role === 'admin' ? '⬇️ Remove Admin' : '⬆️ Make Admin'}
+                        </button>
+                      )}
+                      {/* Pause: blocks sign-in, deletes nothing. Owner only, never the owner's own login. Shown once the logins list has loaded. */}
+                      {isSuperAdmin && a.id !== profile.id && a.role !== 'super_admin' && login && (
+                        <button
+                          onClick={() => setLoginPaused({ id: a.id, label: `${a.first_name} ${a.last_name}`.trim() || a.email, role: String(a.role) }, !login.paused)}
+                          style={{ width: '100%', padding: '7px 0', minHeight: isMobile ? 44 : undefined, fontSize: 13, fontWeight: 600, background: login.paused ? 'var(--k-f0fdf4)' : 'var(--k-f3f4f6)', color: login.paused ? 'var(--k-166534)' : 'var(--k-374151)', border: `1px solid ${login.paused ? 'var(--k-bbf7d0)' : 'var(--k-e5e7eb)'}`, borderRadius: 6, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>
+                          {login.paused ? '▶ Un-pause login' : '⏸ Pause login'}
                         </button>
                       )}
                       <div style={{ display: 'flex', gap: 8 }}>
@@ -9671,6 +9742,40 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               })}
               {profiles.length === 0 && <div style={{ gridColumn: '1/-1', textAlign: 'center', padding: 40, color: 'var(--k-9ca3af)' }}>No agents yet. Invite one above.</div>}
             </div>
+
+            {/* Owner only: logins that exist in the sign-in system but have no card above (no CRM profile, or an agent of the other workspace). */}
+            {isSuperAdmin && (() => {
+              const others = logins.filter(l => !profiles.some(pr => pr.id === l.id));
+              if (others.length === 0) return null;
+              const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '');
+              return (
+                <div style={{ marginTop: 20, background: 'var(--k-fff)', border: '1px solid var(--k-e0e0e0)', borderRadius: 14, padding: isMobile ? 16 : 20 }}>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--k-111)' }}>Other logins</div>
+                  <div style={{ fontSize: 13, color: 'var(--k-6b7280)', margin: '3px 0 10px', lineHeight: 1.45 }}>Logins that can sign in (unless paused) but have no card above. Only you see this list.</div>
+                  {others.map(l => (
+                    <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid var(--k-f0f0f0, #f0f0f0)' }}>
+                      <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--k-111)', overflowWrap: 'anywhere' }}>
+                          {l.name || l.email}
+                          {l.paused && <>{' '}<span style={{ fontSize: 11, padding: '2px 7px', borderRadius: 4, fontWeight: 700, background: 'var(--k-fee2e2)', color: 'var(--k-991b1b)' }}>Paused</span></>}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--k-6b7280)', marginTop: 2, overflowWrap: 'anywhere' }}>
+                          {l.name ? `${l.email} · ` : ''}{l.hasProfile ? (l.businessUnit === 'commercial' ? 'CRECO agent' : 'Fair Oaks agent') : 'No CRM profile'}
+                          {' · '}{l.passwordTypedAt ? `password last typed ${day(l.passwordTypedAt)}` : 'never signed in'}{l.createdAt ? ` · created ${day(l.createdAt)}` : ''}
+                        </div>
+                      </div>
+                      {!l.you && l.role !== 'super_admin' && (
+                        <button
+                          onClick={() => setLoginPaused({ id: l.id, label: l.name || l.email, role: l.role }, !l.paused)}
+                          style={{ flexShrink: 0, padding: '7px 14px', minHeight: isMobile ? 44 : undefined, fontSize: 13, fontWeight: 600, background: l.paused ? 'var(--k-f0fdf4)' : 'var(--k-f3f4f6)', color: l.paused ? 'var(--k-166534)' : 'var(--k-374151)', border: `1px solid ${l.paused ? 'var(--k-bbf7d0)' : 'var(--k-e5e7eb)'}`, borderRadius: 6, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>
+                          {l.paused ? '▶ Un-pause login' : '⏸ Pause login'}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
             {/* ── Activity Report ── */}
 

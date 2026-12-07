@@ -51,7 +51,17 @@ export type AuditAction =
   // Deal / contact deletes are logged by a database trigger (crm_log_delete) with a full copy of
   // the row; restoring one from "Recently deleted" is logged here.
   | 'deal_restored'
-  | 'contact_restored';
+  | 'contact_restored'
+  // Logins (Dec 2026): things that change who can get in, written by the route that did them.
+  //   password_changed    - a person changed their own password in Settings (api/crm/account/password)
+  //   signout_everywhere  - a person ended all of their own sessions (api/crm/account/sign-out-everywhere)
+  //   login_paused / login_unpaused - the owner blocked or unblocked a login without deleting it (api/crm/logins/[id]/pause)
+  //   role_changed        - the owner made someone an admin or an agent (api/crm/profiles/[id]); metadata has from / to
+  | 'password_changed'
+  | 'signout_everywhere'
+  | 'login_paused'
+  | 'login_unpaused'
+  | 'role_changed';
 
 interface AuditParams {
   actorId: string;

@@ -46,6 +46,9 @@ async function handle(req: NextRequest, act: boolean) {
 
   await supabase.from('crm_clients').update({ unsubscribed_at: new Date().toISOString() }).eq('id', client.id);
   await supabase.from('crm_campaign_enrollments').update({ active: false }).eq('client_id', client.id);
+  // Action plans are marketing email too. The sender already skips an unsubscribed contact; this also takes them off the plans,
+  // the same as the commercial unsubscribe does (api/webhook/site).
+  await supabase.from('crm_action_plan_enrollments').update({ active: false }).eq('client_id', client.id);
 
   // Brand the page per business unit so a commercial contact never sees "Fair Oaks".
   const brand = client.business_unit === 'commercial' ? 'CRECO' : 'Fair Oaks Realty Group';

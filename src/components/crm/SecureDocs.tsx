@@ -19,6 +19,7 @@ interface Req {
   view_count: number; last_upload_at: string | null; submitted_at: string | null; created_at: string; created_by: string | null;
   shared_with: string[] | null; link: string | null; files: SFile[]; deal_id?: string | null; deal_label?: string | null;
   client_id?: string | null; kind?: 'request' | 'folder'; name?: string | null; has_password?: boolean; guest_view?: boolean;
+  locked_until?: string | null;   // wrong passwords: nobody gets in through the link until this time
 }
 interface TextContact { id: string; name: string; first_name: string; phone: string | null; business_unit: string }
 interface LogRow { id: number; actor_label: string; action: string; detail: string | null; created_at: string }
@@ -357,6 +358,12 @@ export default function SecureDocs({ clientId, dealId, requestId, onChanged, aut
                   style={{ background: 'var(--k-fff)', border: `1px solid ${dropOn === r.id ? '#c9922c' : 'var(--k-e5e7eb)'}`, outline: dropOn === r.id ? '2px dashed #c9922c' : 'none', outlineOffset: 2, borderRadius: 10, padding: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ fontSize: 11.5, fontWeight: 700, color: st.color, background: st.bg, borderRadius: 999, padding: '3px 9px' }}>{st.text}</span>
+                    {live && r.locked_until && Date.parse(r.locked_until) > Date.now() && (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700, color: 'var(--k-991b1b)', background: 'var(--k-fee2e2)', borderRadius: 999, padding: '3px 9px' }}>
+                        🔒 Locked until {new Date(r.locked_until).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} (wrong passwords)
+                        {mayShare(r) && <button type="button" onClick={() => patch(r, { action: 'unlock' }, 'Link unlocked')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--k-991b1b)', fontWeight: 700, fontSize: 11.5, textDecoration: 'underline', cursor: 'pointer', fontFamily: 'inherit' }}>Unlock</button>}
+                      </span>
+                    )}
                     <span style={{ fontSize: 12, color: 'var(--k-9ca3af)' }}>
                       {isFolder ? `${r.name ?? 'Secure folder'} · Created ${day(r.created_at)}` : <>{r.deal_label && !dealId ? `${r.deal_label} · ` : ''}Asked {day(r.created_at)}{r.recipient_name ? ` · ${r.recipient_name}` : ''}{r.recipient_email ? ` · ${r.recipient_email}` : ''}</>}
                     </span>

@@ -10,16 +10,19 @@ import {
   SECURE_BUCKET, CONTENT_TYPES, MAX_FILE_SIZE, MAX_FILES_PER_REQUEST, UUID_RE, LOCK_AFTER, LOCK_MINUTES, CLOSE_AFTER, GUEST_SESSION_MINUTES,
   extOf, logSecure, notifyUploads, notifyOpened, notifyBlocked, notifyLocked, verifyStoredUpload, SCAN_STAMP,
   verifyPassword, makeGuestSession, checkGuestSession, brandName, teamLabel, type SecureRequestRow,
+  UPLOAD_KEYS_HEADER, makeUploadKey, checkUploadKey, heldUploads,
 } from '@/lib/secure-upload';
 
 // PUBLIC, token-gated — intentionally NOT in middleware.ts's matcher, so a tenant or guest (no login) reaches it.
 //
 // Two kinds of link share this route:
-//  • No password (the original document request): UPLOAD-ONLY. It never returns a file or a link to one, only the names of what
-//    was sent through the link itself — so a leaked link can add paperwork but can never read any.
+//  • No password (the original document request): UPLOAD-ONLY. It never returns a file or a link to one. It names a file sent
+//    through the link only to the browser that sent it (that browser holds a key per upload, lib/secure-upload.ts), and only that
+//    browser can take it back. Anyone else holding the link sees that a file was received, nothing more — so a leaked or
+//    forwarded link can add paperwork but can never read any, learn what was sent, or remove it.
 //  • With a password: nothing at all happens until the password is right (then a 30-minute pass rides in the x-secure-session
 //    header). If the folder's owner switched on viewing, a guest with the password can also list and download its files.
-//    Wrong passwords are counted on the folder: a 15-minute lock after 5, and the link is closed (and the owner told) at 15.
+//    Wrong passwords are counted on the folder: a 15-minute lock after 5, and a 24-hour lock (and the owner told) at 15.
 export const dynamic = 'force-dynamic';
 const ipOf = (req: NextRequest) => resolveClientIp(req.headers).replace(/^unknown$/, '') || null;
 const GUEST_DOWNLOAD_TTL_SECONDS = 120;
@@ -81,13 +84,19 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   }
 
   const view = canView(r);
+  const keys = r.pass_hash ? new Set<string>() : heldUploads(r.id, req.headers.get(UPLOAD_KEYS_HEADER));
   let q = db.from('crm_secure_files').select('id, item_key, name, file_size, created_at, uploaded_by').eq('request_id', r.id).order('created_at');
   if (!view) q = q.is('uploaded_by', null);   // upload-only: never even the NAMES of what the team put in the folder
   const { data: files } = await q;
   return NextResponse.json({
     state, agentName, brand, kind: r.kind, title: r.kind === 'folder' ? r.name : null, name: r.recipient_name, items: r.items, note: r.note, expiresAt: r.expires_at,
     submitted: !!r.submitted_at, canView: view, maxFileMb: MAX_FILE_SIZE / 1048576,
-    files: (files ?? []).map(f => ({ id: f.id, item_key: f.item_key, name: f.name, file_size: f.file_size, created_at: f.created_at, mine: f.uploaded_by === null })),
+    files: (files ?? []).map(f => {
+      const mine = f.uploaded_by === null;
+      // With a password the password is the proof (checked above). Without one, only the browser that sent a file is told its name.
+      const held = !mine ? false : !!r.pass_hash || keys.has(f.id as string);
+      return { id: f.id, item_key: f.item_key, name: mine && !held ? null : f.name, file_size: f.file_size, created_at: f.created_at, mine, held };
+    }),
   });
 }
 
@@ -111,7 +120,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     if (!r.pass_hash) return NextResponse.json({ session: null });
     if (r.locked_until && Date.parse(r.locked_until) > Date.now()) {
       const mins = Math.ceil((Date.parse(r.locked_until) - Date.now()) / 60_000);
-      return NextResponse.json({ error: `Too many wrong passwords. Please wait ${mins} minute${mins === 1 ? '' : 's'} and try again.`, lockedMinutes: mins }, { status: 423 });
+      const wait = mins >= 120 ? `${Math.ceil(mins / 60)} hours` : `${mins} minute${mins === 1 ? '' : 's'}`;   // a day-long lock used to read "1440 minutes"
+      return NextResponse.json({ error: `Too many wrong passwords. Please wait ${wait} and try again.`, lockedMinutes: mins }, { status: 423 });
     }
     // Every guess first CLAIMS a numbered attempt (a compare-and-set on the counter), and only then is it checked — so guesses
     // fired in parallel cannot share a slot, and no more than CLOSE_AFTER are ever evaluated before the link shuts.
@@ -189,7 +199,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     const itemKey = typeof body.itemKey === 'string' && itemKeys.has(body.itemKey) ? body.itemKey : 'other';
     const cols = 'id, item_key, name, file_size, created_at';
     const { data: existing } = await db.from('crm_secure_files').select(cols).eq('storage_path', storagePath).eq('request_id', r.id).maybeSingle();
-    if (existing) return NextResponse.json({ file: { ...existing, mine: true } });   // a retried confirm
+    if (existing) return NextResponse.json({ file: { ...existing, mine: true, held: true, key: makeUploadKey(r.id, existing.id as string) } });   // a retried confirm (only the uploader knows this storage path)
     // The same checks an agent's own upload gets: allowed type and size, the file really is that type, and the in-house safety scan.
     const v = await verifyStoredUpload(db, r.id, storagePath, filename);
     if (!v.ok) {
@@ -211,7 +221,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     // New uploads re-open "finished" so the agent is told again about anything added afterwards.
     await db.from('crm_secure_requests').update({ last_upload_at: new Date().toISOString(), submitted_at: null }).eq('id', r.id);
     await logSecure(db, r.id, who(r), 'uploaded', filename, ip);
-    return NextResponse.json({ file: { ...file, mine: true } });
+    return NextResponse.json({ file: { ...file, mine: true, held: true, key: makeUploadKey(r.id, file.id as string) } });
   }
 
   if (body.action === 'remove') {
@@ -219,6 +229,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     // …and only a mistake just made: nothing already sent, and nothing older than an hour (a leaked link must not be able to wipe what the tenant submitted).
     if (r.submitted_at) return NextResponse.json({ error: 'Those files were already sent to us. Please call us if something needs to change.' }, { status: 403 });
     const fileId = typeof body.fileId === 'string' && UUID_RE.test(body.fileId) ? body.fileId : '';
+    // No password on the link: only the browser that sent this file (it holds the file's key) may take it back.
+    if (!r.pass_hash && !(fileId && checkUploadKey(r.id, fileId, body.key))) {
+      return NextResponse.json({ error: 'That file can only be removed from the phone or computer that sent it. Please call us if something needs to change.' }, { status: 403 });
+    }
     const { data: f } = fileId ? await db.from('crm_secure_files').select('id, name, storage_path').eq('id', fileId).eq('request_id', r.id).is('uploaded_by', null).gte('created_at', new Date(Date.now() - 3600_000).toISOString()).maybeSingle() : { data: null };
     if (!f) return NextResponse.json({ error: 'File not found' }, { status: 404 });
     await db.storage.from(SECURE_BUCKET).remove([f.storage_path as string]);

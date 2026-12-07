@@ -432,7 +432,9 @@ async function run(req: NextRequest) {
             html: renderedBody,
             replyTo: replyTo,
             // Mail clients show an "Unsubscribe" control from this header (also a deliverability / compliance signal).
-            headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor(campaign.business_unit, client.unsubscribe_token ?? '')}>` },
+            // The second header is what lets Gmail and Yahoo unsubscribe in one press, without opening a page: they POST to the
+            // same link, and both of our unsubscribe addresses act on a POST (a GET only shows the confirm button).
+            headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor(campaign.business_unit, client.unsubscribe_token ?? '')}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
           });
           if (emailResult.error) {
             throw new Error(`Resend: ${emailResult.error.message ?? JSON.stringify(emailResult.error)}`);

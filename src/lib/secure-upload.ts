@@ -373,13 +373,13 @@ export async function notifyBlocked(db: SupabaseClient, r: SecureRequestRow, fil
   } catch (e) { console.error('[secure-upload] blocked alert failed', e); }
 }
 
-/** Too many wrong passwords closed the link: tell the people responsible (phone alert only). */
+/** Too many wrong passwords locked the link for a day: tell the people responsible (phone alert only). */
 export async function notifyLocked(db: SupabaseClient, r: SecureRequestRow): Promise<void> {
   try {
     const what = r.kind === 'folder' ? `“${r.name ?? 'a secure folder'}”` : `${r.recipient_name || 'a contact'}’s secure link`;
     await sendPushToProfiles(await pushRecipients(db, r), {
       title: `🔒 Link to ${what} was locked for 24 hours`,
-      body: 'Too many wrong passwords. Nothing was opened. It unlocks by itself tomorrow — consider a new password, or reopen it sooner from the link’s settings.',
+      body: 'Too many wrong passwords. Nothing was opened. It unlocks by itself tomorrow. Consider a new password, or press Unlock on the link in the CRM to open it sooner.',
       url: crmPlace(r), tag: `secure-locked-${r.id}`, category: 'signatures', businessUnit: r.business_unit,
     }, { db });
   } catch (e) { console.error('[secure-upload] locked alert failed', e); }
@@ -387,17 +387,17 @@ export async function notifyLocked(db: SupabaseClient, r: SecureRequestRow): Pro
 
 // ── Link passwords ───────────────────────────────────────────────────────────
 // A folder (or request) can require a password on top of its link. Stored as a salted scrypt hash; the plain password is never
-// kept, logged or sent back. Wrong guesses are counted on the row: a short lock after a few, the link closed after many.
+// kept, logged or sent back. Wrong guesses are counted on the row: a short lock after a few, a 24-hour lock after many.
 export const PASSWORD_MIN = 8;
 export const LOCK_AFTER = 5;          // consecutive wrong passwords → a 15-minute lock
 export const LOCK_MINUTES = 15;
-export const CLOSE_AFTER = 15;        // …and at this many the link is closed and the agent told
+export const CLOSE_AFTER = 15;        // …and at this many the link is locked for 24 hours and the agent told (it is not closed)
 const SCRYPT = { N: 16384, r: 8, p: 1, len: 32 };
 
 /**
  * How a password is compared. These passwords are read out over the phone or typed from a text on a small keyboard, so
  * capitals, spaces and dashes do not count: "Maple-River-4821", "maple river 4821" and "MapleRiver4821" are the same
- * password. Guessing stays shut out by the attempt counter (a lock after 5 wrong tries, the link closed at 15), not by case.
+ * password. Guessing stays shut out by the attempt counter (a lock after 5 wrong tries, a 24-hour lock at 15), not by case.
  */
 export const normalizePassword = (plain: string) => String(plain).normalize('NFKC').toLowerCase().replace(/[\s\-‐-―−]+/g, '');
 
@@ -447,6 +447,34 @@ export function checkGuestSession(r: Pick<SecureRequestRow, 'id' | 'pass_hash'>,
   const want = Buffer.from(sessionSig(r, exp)); const got = Buffer.from(sig);
   return got.length === want.length && timingSafeEqual(got, want);
 }
+// ── A key per upload (links WITHOUT a password) ──────────────────────────────
+// A link with no password is a bearer link: anyone it was forwarded to can open the page. So the page used to show that person
+// the NAMES of what the tenant had sent, and let them remove a file sent in the last hour. Now each upload hands the browser that
+// made it a key for that one file. Without the key the page says only that a file was received (no name) and cannot remove it.
+// The key is kept in that browser; nothing is stored on our side (it is a signature over the link id and the file id).
+// A link WITH a password does not need this: the password is the proof, as before.
+export const UPLOAD_KEYS_HEADER = 'x-upload-keys';
+const uploadKeySig = (requestId: string, fileId: string) =>
+  createHmac('sha256', sessionKey()).update(`upload-key-v1.${requestId}.${fileId}`).digest('base64url');
+export function makeUploadKey(requestId: string, fileId: string): string { return uploadKeySig(requestId, fileId); }
+export function checkUploadKey(requestId: string, fileId: string, key: unknown): boolean {
+  if (typeof key !== 'string' || !key || key.length > 100) return false;
+  const want = Buffer.from(uploadKeySig(requestId, fileId)); const got = Buffer.from(key);
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+/** "fileId.key,fileId.key" from the page (header) -> the ids whose key is right. Anything malformed is ignored; capped. */
+export function heldUploads(requestId: string, header: string | null | undefined): Set<string> {
+  const held = new Set<string>();
+  if (!header || header.length > 40_000) return held;
+  for (const pair of header.split(',').slice(0, 300)) {
+    const dot = pair.indexOf('.');
+    if (dot <= 0) continue;
+    const id = pair.slice(0, dot).trim(); const key = pair.slice(dot + 1).trim();
+    if (UUID_RE.test(id) && checkUploadKey(requestId, id, key)) held.add(id);
+  }
+  return held;
+}
+
 // ── One upload check for both doors ──────────────────────────────────────────
 // A file is accepted the same way whether a guest sent it through the link or an agent added it in the CRM: it must sit directly
 // in this folder's storage path, be an allowed type and size, START like the type it claims, and pass the in-house safety scan.

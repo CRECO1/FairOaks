@@ -215,6 +215,11 @@ function describeAccountAction(action: string | null, m: Record<string, any>): s
     case 'update_profile':     return 'Updated a profile';
     case 'update_commission':  return 'Updated a commission';
     case 'delete_deal':        return 'Deleted a deal';
+    case 'password_changed':   return 'Changed their own password';
+    case 'signout_everywhere': return 'Signed out on every device';
+    case 'login_paused':       return `Paused a login${m.email ? ` (${m.email})` : ''}`;
+    case 'login_unpaused':     return `Un-paused a login${m.email ? ` (${m.email})` : ''}`;
+    case 'role_changed':       return `Changed a role${m.from && m.to ? `: ${m.from} to ${m.to}` : ''}`;
     default:                   return (action ?? 'activity').replace(/_/g, ' ');
   }
 }

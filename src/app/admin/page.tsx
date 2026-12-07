@@ -545,7 +545,7 @@ function AdminPageInner() {
   }, []);
 
   async function handleSignOut() {
-    await supabase.auth.signOut();
+    await supabase.auth.signOut({ scope: 'local' });   // this device only; the bare call signs out every device
     setSession(null);
   }
 

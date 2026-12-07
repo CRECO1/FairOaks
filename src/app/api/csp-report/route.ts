@@ -6,7 +6,9 @@ import { rateLimitFailOpen } from '@/lib/ratelimit';
 export const dynamic = 'force-dynamic';
 
 const clip = (v: unknown, n = 160) => String(v ?? '').replace(/[\r\n]+/g, ' ').slice(0, n);
-const noQuery = (u: unknown) => clip(u).split(/[?#]/)[0];   // never log a query string: it can carry tokens or email addresses
+// Never log a query string (it can carry tokens or email addresses), and never the private code in a signing, secure-upload or
+// owner-report address: on those pages the code IS the key, and it sits in the path.
+const noQuery = (u: unknown) => clip(u).split(/[?#]/)[0].replace(/\/(sign|secure|r)\/[^/\s]+/g, '/$1/[code]');
 
 export async function POST(req: NextRequest) {
   const rl = await rateLimitFailOpen(req, 'trackEvent');

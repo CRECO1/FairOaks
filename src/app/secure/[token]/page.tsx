@@ -10,7 +10,9 @@ import { prepareUpload, putWithProgress } from '@/lib/upload-client';
 //    visitor can then also open the folder's files. The pass lasts 30 minutes and lives only in this tab.
 
 interface Item { key: string; label: string }
-interface UFile { id: string; item_key: string | null; name: string; file_size: number | null; mine?: boolean }
+// name is null (and held false) for a file sent through this link from ANOTHER phone or computer: the page then says only that a
+// file was received. `key` comes back once, when this browser uploads the file.
+interface UFile { id: string; item_key: string | null; name: string | null; file_size: number | null; mine?: boolean; held?: boolean; key?: string }
 interface Data {
   state: 'ok' | 'expired' | 'revoked' | 'deleted' | 'password'; agentName: string; brand?: string; name?: string | null; items?: Item[]; note?: string | null;
   expiresAt?: string; submitted?: boolean; files?: UFile[]; maxFileMb?: number;
@@ -20,6 +22,8 @@ interface Data {
 const GOLD = '#c9922c';
 const kb = (n: number | null) => (n == null ? '' : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const OTHER = 'other';
+// "15 minutes", "1 minute", "24 hours": a day-long lock used to read "1440 minutes".
+const waitWords = (m: number) => (m >= 120 ? `${Math.ceil(m / 60)} hours` : `${m} minute${m === 1 ? '' : 's'}`);
 
 export default function SecureUploadPage() {
   const { token } = useParams<{ token: string }>();
@@ -42,7 +46,15 @@ export default function SecureUploadPage() {
   const [pwErr, setPwErr] = useState<string | null>(null);
   const [showPw, setShowPw] = useState(false);
   const [opening, setOpening] = useState<string | null>(null);
-  const headers = useCallback((json = false): Record<string, string> => ({ ...(json ? { 'Content-Type': 'application/json' } : {}), ...(pass.current ? { 'x-secure-session': pass.current } : {}) }), []);
+  // One key per file this browser sent (see lib/secure-upload.ts). Kept on this device so a later visit still shows the names
+  // and can still take a file back; a private window keeps them only until it closes.
+  const keysKey = `secure-keys:${token}`;
+  const keys = useRef<Record<string, string>>({});
+  const saveKeys = useCallback(() => { try { localStorage.setItem(keysKey, JSON.stringify(keys.current)); } catch { /* kept for this page load only */ } }, [keysKey]);
+  const headers = useCallback((json = false): Record<string, string> => {
+    const held = Object.entries(keys.current).slice(-300).map(([id, k]) => `${id}.${k}`).join(',');
+    return { ...(json ? { 'Content-Type': 'application/json' } : {}), ...(pass.current ? { 'x-secure-session': pass.current } : {}), ...(held ? { 'x-upload-keys': held } : {}) };
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -51,13 +63,17 @@ export default function SecureUploadPage() {
       if (r.status === 429) { setErr('Lots of people are using this link right now — please wait a minute and refresh.'); return; }
       const j: Data = await r.json();
       setData(j); setFiles(j.files ?? []); setDone(!!j.submitted); setSentBefore(!!j.submitted);
-      if (j.state === 'password' && j.lockedMinutes) setPwErr(`Too many wrong passwords. Please wait ${j.lockedMinutes} minute${j.lockedMinutes === 1 ? '' : 's'} and try again.`);
+      if (j.state === 'password' && j.lockedMinutes) setPwErr(`Too many wrong passwords. Please wait ${waitWords(j.lockedMinutes)} and try again.`);
     } catch { setErr('We couldn’t load this page. Please check your connection and refresh.'); }
   }, [api, headers]);
   useEffect(() => {
     try { pass.current = sessionStorage.getItem(passKey); } catch { /* private window: just ask for the password */ }
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(keysKey) ?? '{}');
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) keys.current = Object.fromEntries(Object.entries(saved as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string'));
+    } catch { /* nothing saved, or storage is blocked */ }
     void load();
-  }, [load, passKey]);
+  }, [load, passKey, keysKey]);
 
   const post = useCallback(async (body: Record<string, unknown>) => {
     const r = await fetch(api, { method: 'POST', headers: headers(true), body: JSON.stringify(body) });
@@ -117,7 +133,9 @@ export default function SecureUploadPage() {
         setBusy(b => ({ ...b, [itemKey]: `Checking ${file.name}…` }));
         const conf = await post({ action: 'confirm', storagePath: pre.j.storagePath, filename: file.name, itemKey });
         if (!conf.ok) { problems.push(conf.j.error || `Couldn’t save ${file.name}.`); continue; }
-        setFiles(fs => [...fs, conf.j.file as UFile]);
+        const added = conf.j.file as UFile;
+        if (added.key) { keys.current[added.id] = added.key; saveKeys(); }
+        setFiles(fs => (fs.some(x => x.id === added.id) ? fs : [...fs, added]));
       } catch { problems.push(`We couldn’t upload ${file.name}. Please check your connection and try again.`); }
     }
     setBusy(b => { const n = { ...b }; delete n[itemKey]; return n; });
@@ -125,9 +143,9 @@ export default function SecureUploadPage() {
   };
 
   const remove = async (f: UFile) => {
-    if (!confirm(`Remove "${f.name}"?`)) return;
-    const r = await post({ action: 'remove', fileId: f.id });
-    if (r.ok) { setFiles(fs => fs.filter(x => x.id !== f.id)); setDone(false); } else setErr(r.j.error || 'Could not remove that file.');
+    if (!confirm(`Remove "${f.name ?? 'this file'}"?`)) return;
+    const r = await post({ action: 'remove', fileId: f.id, key: keys.current[f.id] });
+    if (r.ok) { setFiles(fs => fs.filter(x => x.id !== f.id)); setDone(false); delete keys.current[f.id]; saveKeys(); } else setErr(r.j.error || 'Could not remove that file.');
   };
 
   const finish = async () => {
@@ -204,8 +222,9 @@ export default function SecureUploadPage() {
         </div>
         {mine.map(f => (
           <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 13.5, color: '#374151' }}>
-            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>📄 {f.name} <span style={{ color: '#9ca3af' }}>{kb(f.file_size)}</span></span>
-            <button type="button" onClick={() => remove(f)} aria-label={`Remove ${f.name}`} style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 13, padding: '8px 4px' }}>Remove</button>
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>📄 {f.name ?? 'A file received earlier'} <span style={{ color: '#9ca3af' }}>{kb(f.file_size)}</span></span>
+            {/* Sent from another phone or computer: no name is shown here and it can't be taken back from here. */}
+            {f.held !== false && f.name != null && <button type="button" onClick={() => remove(f)} aria-label={`Remove ${f.name}`} style={{ background: 'none', border: 'none', color: '#9ca3af', cursor: 'pointer', fontSize: 13, padding: '8px 4px' }}>Remove</button>}
           </div>
         ))}
         {busy[k] && <div style={{ marginTop: 8, fontSize: 13, color: GOLD }}>{busy[k]}</div>}
@@ -252,7 +271,7 @@ export default function SecureUploadPage() {
           <div style={{ fontWeight: 700, fontSize: 15, marginBottom: files.length ? 4 : 0 }}>Files in this folder{files.length ? ` (${files.length})` : ''}</div>
           {files.length === 0 ? <div style={{ fontSize: 13.5, color: '#6b7280', marginTop: 4 }}>Nothing here yet.</div> : files.map(f => (
             <div key={f.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 0', borderTop: '1px solid #f1eee6' }}>
-              <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: '#1f2937', overflowWrap: 'anywhere' }}>📄 {f.name} <span style={{ color: '#9ca3af' }}>{kb(f.file_size)}{f.mine ? ' · added by you' : ''}</span></span>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 14, color: '#1f2937', overflowWrap: 'anywhere' }}>📄 {f.name ?? 'A file received earlier'} <span style={{ color: '#9ca3af' }}>{kb(f.file_size)}{f.mine ? ' · added by you' : ''}</span></span>
               <button type="button" onClick={() => void openFile(f)} disabled={opening === f.id}
                 style={{ minHeight: 40, padding: '0 14px', borderRadius: 9, border: 'none', background: '#111', color: '#fff', fontWeight: 700, fontSize: 13.5, cursor: 'pointer', flexShrink: 0 }}>{opening === f.id ? 'Opening…' : 'Open'}</button>
             </div>

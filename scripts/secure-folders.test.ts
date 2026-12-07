@@ -4,8 +4,9 @@
 import {
   canSeeGiven, indexVisible, cleanItems, signatureMatches, hashPassword, verifyPassword, passwordProblem, normalizePassword,
   makeGuestSession, checkGuestSession, GUEST_SESSION_MINUTES, brandName, teamLabel, requestEmail, folderEmail, sweepLeftovers,
-  removeRequestFiles, UNFINISHED_AFTER_MS, SECURE_BUCKET, OFFICE_PHONE,
+  removeRequestFiles, UNFINISHED_AFTER_MS, SECURE_BUCKET, OFFICE_PHONE, makeUploadKey, checkUploadKey, heldUploads,
 } from '../src/lib/secure-upload';
+import { safeEqualEdge } from '../src/lib/secret-compare-edge';
 import { scryptSync, randomBytes } from 'crypto';
 
 let bad = 0; let n = 0;
@@ -66,6 +67,35 @@ ok(!checkGuestSession({ ...f1, pass_hash: hashPassword('Maple-River-4821') }, pa
 ok(!checkGuestSession({ ...f1, pass_hash: null }, pass, t0 + 1), 'no password → no pass');
 const [exp, sig] = pass.split('.');
 ok(!checkGuestSession(f1, `${Number(exp) + 1000}.${sig}`, t0 + 1), 'a stretched expiry is refused');
+
+// ── A key per upload (links without a password) ──────────────────────────────
+// Only the browser that sent a file holds its key; the key is what lets the page show the file's name and take it back.
+const REQ1 = '11111111-1111-4111-8111-111111111111', REQ2 = '22222222-2222-4222-8222-222222222222';
+const FILE1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', FILE2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const k1 = makeUploadKey(REQ1, FILE1);
+ok(checkUploadKey(REQ1, FILE1, k1), 'the key opens its own file');
+ok(!checkUploadKey(REQ1, FILE2, k1), 'a key is for one file');
+ok(!checkUploadKey(REQ2, FILE1, k1), 'a key is for one link');
+ok(!checkUploadKey(REQ1, FILE1, k1.slice(0, -1) + (k1.endsWith('A') ? 'B' : 'A')), 'a changed key is refused');
+ok(!checkUploadKey(REQ1, FILE1, ''), 'no key is refused');
+ok(!checkUploadKey(REQ1, FILE1, undefined), 'a missing key is refused');
+ok(!checkUploadKey(REQ1, FILE1, 12345), 'a key that is not text is refused');
+ok(!checkUploadKey(REQ1, FILE1, k1 + 'x'.repeat(200)), 'an over-long key is refused');
+const k2 = makeUploadKey(REQ1, FILE2);
+ok(heldUploads(REQ1, `${FILE1}.${k1},${FILE2}.${k2}`).size === 2, 'both held files are recognised');
+ok(heldUploads(REQ1, ` ${FILE1}.${k1} , ${FILE2}.wrong`).has(FILE1) && !heldUploads(REQ1, `${FILE1}.${k1},${FILE2}.wrong`).has(FILE2), 'a wrong key in the list is ignored, the right one still counts');
+ok(heldUploads(REQ2, `${FILE1}.${k1}`).size === 0, 'keys from another link count for nothing');
+ok(heldUploads(REQ1, null).size === 0 && heldUploads(REQ1, '').size === 0, 'no header → nothing held');
+ok(heldUploads(REQ1, `not-a-uuid.${k1},.${k1},${FILE1}`).size === 0, 'malformed entries are ignored');
+ok(heldUploads(REQ1, 'x'.repeat(50_000)).size === 0, 'an over-long header is ignored');
+ok(heldUploads(REQ1, Array.from({ length: 400 }, () => `${FILE2}.nope`).concat(`${FILE1}.${k1}`).join(',')).size === 0, 'only the first 300 entries are read');
+
+// ── The middleware's secret comparison ───────────────────────────────────────
+ok(safeEqualEdge('s3cret-value', 's3cret-value'), 'equal secrets match');
+ok(!safeEqualEdge('s3cret-value', 's3cret-valuf'), 'one character off does not match');
+ok(!safeEqualEdge('s3cret-value', 's3cret-valu'), 'a shorter guess does not match');
+ok(!safeEqualEdge('', '') && !safeEqualEdge(null, null) && !safeEqualEdge(undefined, 'x') && !safeEqualEdge('x', undefined), 'empty or missing never matches');
+ok(safeEqualEdge('clé-ü', 'clé-ü') && !safeEqualEdge('clé-ü', 'cle-u'), 'non-ASCII secrets compare by their bytes');
 ok(!checkGuestSession(f1, `${t0 + 9e9}.${sig}`, t0 + 1) && !checkGuestSession(f1, '', t0) && !checkGuestSession(f1, 'abc', t0), 'forged or empty passes are refused');
 
 // ── Files and checklists ─────────────────────────────────────────────────────

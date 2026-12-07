@@ -26,7 +26,7 @@ const userCache = new Map<string, { user: CachedUser; until: number }>();
 const profileCache = new Map<string, { role: string | null; businessUnit: string | null; until: number }>();
 
 /** GET routes that also write, mint a link or reveal owner-only data re-check fresh every time. */
-const NO_AUTH_CACHE = /\/(flyer|leasing-activity|ga4|lead-attribution|live-activity|site-engagement|traffic-funnel|deleted-items|invite|merge-contacts|delete-agent|reset-password|profiles|sync-logins|security-event|export)(\/|$|\?)/;
+const NO_AUTH_CACHE = /\/(flyer|leasing-activity|ga4|lead-attribution|live-activity|site-engagement|traffic-funnel|deleted-items|invite|merge-contacts|delete-agent|reset-password|profiles|sync-logins|logins|security-event|export)(\/|$|\?)/;
 const cacheableReq = (req?: NextRequest) => req?.method === 'GET' && !NO_AUTH_CACHE.test(req.nextUrl?.pathname ?? '');
 
 function remember<V extends { until: number }>(m: Map<string, V>, key: string, v: V) {

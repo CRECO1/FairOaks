@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import Ico from '@/components/crm/Ico';
 import PhoneAlerts from '@/components/crm/PhoneAlerts';
+import { confirmDialog } from '@/lib/confirm-dialog';
+import { PASSWORD_MIN, passwordProblem } from '@/lib/login-rules';
 
 // The agent's own Settings page: profile, email + signature, goals, appearance, notifications, security.
 // Everything here is about the signed-in person only (role / workspace changes stay with the broker).
@@ -72,6 +74,53 @@ export default function SettingsPage(props: {
   const [saving, setSaving] = useState(false);
   const [goal, setGoal] = useState(String(props.callGoal));
   useEffect(() => { setGoal(String(props.callGoal)); }, [props.callGoal]);
+
+  // Security: change my own password, and sign out everywhere. Both go through the server (api/crm/account/*).
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNext, setPwNext] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwError, setPwError] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [outBusy, setOutBusy] = useState(false);
+  const closePw = () => { setPwOpen(false); setPwCurrent(''); setPwNext(''); setPwConfirm(''); setPwError(''); };
+  const freshToken = async () => (await supabase.auth.getSession()).data.session?.access_token ?? props.token ?? '';
+
+  async function changePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (pwBusy) return;
+    if (!pwCurrent) { setPwError('Enter your current password.'); return; }
+    const problem = passwordProblem(pwNext, pwConfirm, pwCurrent);
+    if (problem) { setPwError(problem); return; }
+    setPwBusy(true); setPwError('');
+    try {
+      const res = await fetch('/api/crm/account/password', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await freshToken()}` }, body: JSON.stringify({ current: pwCurrent, next: pwNext }) });
+      const json = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) { setPwError(json.error || 'Could not change the password. Nothing was changed.'); return; }
+      // A new password ends the sessions that were opened with the old one, this one included. Sign this device straight
+      // back in with the new password so the person stays where they are, then end anything else that is still open.
+      const { error: again } = await supabase.auth.signInWithPassword({ email: profile.email, password: pwNext });
+      closePw();
+      if (again) { notify('Password changed. Sign in again with the new password.'); props.onSignOut(); return; }
+      await supabase.auth.signOut({ scope: 'others' }).catch(() => { /* the change itself already ended them */ });
+      notify('Password changed. Your other devices were signed out.');
+    } catch { setPwError('Could not reach the server. Check your connection and try again.'); }
+    finally { setPwBusy(false); }
+  }
+
+  async function signOutEverywhere() {
+    if (outBusy) return;
+    const ok = await confirmDialog('Sign out everywhere?\n\nThis ends your session on every phone, computer and browser, this one included. You will need your password to get back in on each one.', { confirmLabel: 'Sign out everywhere', danger: true });
+    if (!ok) return;
+    setOutBusy(true);
+    try {
+      const res = await fetch('/api/crm/account/sign-out-everywhere', { method: 'POST', headers: { Authorization: `Bearer ${await freshToken()}` } });
+      const json = await res.json().catch(() => ({})) as { error?: string };
+      if (!res.ok) { notify(json.error || 'Could not sign out everywhere. Nothing was changed.'); return; }
+      props.onSignOut();
+    } catch { notify('Could not reach the server. Nothing was changed.'); }
+    finally { setOutBusy(false); }
+  }
 
   const dirty = first.trim() !== (profile.first_name ?? '') || last.trim() !== (profile.last_name ?? '') || phone.trim() !== (profile.phone ?? '') || license.trim() !== (profile.license ?? '');
   const initials = ((profile.first_name?.[0] ?? '') + (profile.last_name?.[0] ?? '')).toUpperCase();
@@ -231,11 +280,39 @@ export default function SettingsPage(props: {
             <section style={card}>
               <h2 style={h2}>Security</h2>
               <p style={sub}>Protect your account and the client data in it.</p>
-              <Row title="2-step verification" hint={props.hasMfa ? 'On — sign-in needs your password and a 6-digit code.' : 'Off — turn it on so a stolen password isn’t enough to get in.'}>
-                <button style={props.hasMfa ? ghost : gold} onClick={props.onOpenMfa}>{props.hasMfa ? 'Manage' : 'Turn on'}</button>
+              <Row title="Password" hint={`At least ${PASSWORD_MIN} characters. Changing it signs your other devices out.`}>
+                <button style={ghost} onClick={() => (pwOpen ? closePw() : setPwOpen(true))}>{pwOpen ? 'Cancel' : 'Change password'}</button>
               </Row>
-              <Row title="Sign out" hint="Ends your session on this device.">
+              {pwOpen && (
+                <form onSubmit={changePassword} style={{ display: 'grid', gap: 10, maxWidth: 380, padding: '4px 0 16px' }}>
+                  {/* Lets a password manager tie the new password to the right login. Not shown. */}
+                  <input type="text" name="username" autoComplete="username" value={profile.email} readOnly hidden />
+                  <div>
+                    <label style={label} htmlFor="pw-current">Current password</label>
+                    <input id="pw-current" style={input} type="password" autoComplete="current-password" value={pwCurrent} onChange={e => { setPwCurrent(e.target.value); setPwError(''); }} />
+                  </div>
+                  <div>
+                    <label style={label} htmlFor="pw-next">New password</label>
+                    <input id="pw-next" style={input} type="password" autoComplete="new-password" value={pwNext} onChange={e => { setPwNext(e.target.value); setPwError(''); }} />
+                  </div>
+                  <div>
+                    <label style={label} htmlFor="pw-confirm">New password again</label>
+                    <input id="pw-confirm" style={input} type="password" autoComplete="new-password" value={pwConfirm} onChange={e => { setPwConfirm(e.target.value); setPwError(''); }} />
+                  </div>
+                  {pwError && <div role="alert" style={{ fontSize: 13, color: '#b91c1c' }}>{pwError}</div>}
+                  <div><button type="submit" style={{ ...gold, opacity: pwBusy ? 0.7 : 1 }} disabled={pwBusy}>{pwBusy ? 'Saving…' : 'Save new password'}</button></div>
+                </form>
+              )}
+              {props.hasMfa && (
+                <Row title="Authenticator app" hint="An authenticator app is registered on this login. The CRM is not asking for codes at sign-in right now.">
+                  <button style={ghost} onClick={props.onOpenMfa}>Manage</button>
+                </Row>
+              )}
+              <Row title="Sign out" hint="Ends your session on this device only. Your other devices stay signed in.">
                 <button style={ghost} onClick={props.onSignOut}>Sign out</button>
+              </Row>
+              <Row title="Sign out everywhere" hint="Ends your session on every phone, computer and browser, this one included.">
+                <button style={ghost} onClick={signOutEverywhere} disabled={outBusy}>{outBusy ? 'Signing out…' : 'Sign out everywhere'}</button>
               </Row>
             </section>
           )}

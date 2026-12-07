@@ -56,7 +56,7 @@ export default function MfaChallenge({ brandName, onVerified }: { brandName: str
           <button type="submit" disabled={busy || loading || !factorId}
             style={{ width: '100%', padding: '10px', background: '#111', color: '#fff', border: 'none', borderRadius: 6, fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>{busy ? 'Checking…' : 'Verify'}</button>
         </form>
-        <button onClick={() => { void supabase.auth.signOut(); }} style={{ marginTop: 14, background: 'none', border: 'none', color: 'var(--k-6b7280)', fontSize: 13, cursor: 'pointer', textDecoration: 'underline' }}>Use a different account</button>
+        <button onClick={() => { void supabase.auth.signOut({ scope: 'local' }); }} style={{ marginTop: 14, background: 'none', border: 'none', color: 'var(--k-6b7280)', fontSize: 13, cursor: 'pointer', textDecoration: 'underline' }}>Use a different account</button>
       </div>
     </div>
   );

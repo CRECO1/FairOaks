@@ -5,6 +5,7 @@ import { updateSession } from '@/lib/supabase/middleware';
 import { validateCsrf } from '@/lib/csrf';
 import { isAutomationUA } from '@/lib/automation-ua';
 import { matchCrawler, logCrawlerHit } from '@/lib/crawler-hits';
+import { safeEqualEdge } from '@/lib/secret-compare-edge';
 
 // The matcher below covers every page (the crawler tracker needs to see them
 // all), but session refresh, CSRF and the middleware security headers still
@@ -115,6 +116,26 @@ function withSecurityHeaders(res: NextResponse, nonce?: string): NextResponse {
   return res;
 }
 
+// The public signing and secure-upload pages (/sign/**, /secure/**): the strict script rule in WATCH-ONLY mode (Dec 2026).
+// These pages do not get this file's headers at all (they are not session routes); what the browser ENFORCES on them is the
+// baseline policy in next.config.js, and this leaves that exactly as it was. All that is added is a Report-Only header holding
+// only the script rule: a script the strict rule would have stopped is reported to /api/csp-report and still runs, so nothing can
+// break for a client who is signing or uploading. 'report-sample' puts the first characters of the script in the report; that is
+// how Next.js's own inline scripts (they start "self.__next_f" and carry the nonce once the rule is enforced; where the host does
+// not pass the request copy below through, they are not stamped in this mode) are told apart from a real problem.
+// Enforcing comes later, after clean weeks of reports.
+const WATCH_ONLY_PAGES = /^\/(sign|secure)(\/|$)/;
+function watchedPage(request: NextRequest): NextResponse {
+  const nonce = btoa(crypto.randomUUID());
+  const watch = `script-src 'self' 'nonce-${nonce}' 'report-sample' ${SCRIPT_HOSTS} https://maps.gstatic.com https://www.gstatic.com; report-uri /api/csp-report`;
+  const headers = new Headers(request.headers);
+  headers.set('x-nonce', nonce);
+  headers.set('content-security-policy-report-only', watch);   // Next.js reads the nonce from here and stamps its own scripts with it
+  const res = NextResponse.next({ request: { headers } });
+  res.headers.set('Content-Security-Policy-Report-Only', watch);
+  return res;
+}
+
 /** A CRM app page: a fresh nonce goes into the policy AND into the request, which is how Next.js learns to stamp its own inline scripts. */
 function crmShell(request: NextRequest): NextResponse {
   const nonce = btoa(crypto.randomUUID());
@@ -221,7 +242,7 @@ function automationBlocked(request: NextRequest, pathname: string): NextResponse
   const isCrm = pathname === '/crm' || pathname.startsWith('/crm/') || pathname.startsWith('/api/crm');
   if (!isCrm) return null;
   const internal = request.headers.get('x-crm-internal');
-  if (internal && process.env.CRON_SECRET && internal === process.env.CRON_SECRET) return null;
+  if (safeEqualEdge(internal, process.env.CRON_SECRET)) return null;
   if (!isAutomationUA(request.headers.get('user-agent'))) return null;
   console.warn('[middleware] automated client blocked', { path: pathname, ua: request.headers.get('user-agent'), ip: resolveClientIp(request.headers) });
   return withSecurityHeaders(new NextResponse('Forbidden', { status: 403, headers: { 'X-Robots-Tag': 'noindex, nofollow' } }));
@@ -235,6 +256,9 @@ async function handle(request: NextRequest): Promise<NextResponse> {
 
   const gone = await goneListingResponse(request);
   if (gone) return gone;
+
+  // Signing and secure-upload pages: everything as before, plus the strict script rule in watch-only mode.
+  if (WATCH_ONLY_PAGES.test(pathname) && !isSessionRoute(pathname)) return watchedPage(request);
 
   if (!isSessionRoute(pathname)) return NextResponse.next();
 

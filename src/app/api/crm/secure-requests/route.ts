@@ -379,12 +379,19 @@ export async function PATCH(req: NextRequest) {
   if (act === 'revoke') {
     await db.from('crm_secure_requests').update({ status: 'revoked' }).eq('id', r.id);
     await logSecure(db, r.id, me, 'revoked', null, ip);
-  } else if (act === 'reopen') {
-    await db.from('crm_secure_requests').update({ status: 'open', expires_at: addDays(LINK_DAYS), failed_attempts: 0, locked_until: null }).eq('id', r.id);
-    await logSecure(db, r.id, me, 'extended', `reopened for ${LINK_DAYS} days`, ip);
-  } else if (act === 'extend') {
-    await db.from('crm_secure_requests').update({ status: 'open', expires_at: addDays(LINK_DAYS), failed_attempts: 0, locked_until: null }).eq('id', r.id);
-    await logSecure(db, r.id, me, 'extended', `link good for ${LINK_DAYS} more days`, ip);
+  } else if (act === 'reopen' || act === 'extend') {
+    // Anyone who can see the request may give a live or run-out link more days. Two things are the maker's (or the owner's) call
+    // alone, and used to be open to everyone the request was shared with: opening a link that was CLOSED on purpose, and
+    // clearing a wrong-password lock (which hands whoever is guessing a fresh set of tries).
+    const manage = mayManage(ctx, r);
+    if (r.status === 'revoked' && !manage) return NextResponse.json({ error: 'This link was closed. Only the person who made it can open it again.' }, { status: 403 });
+    await db.from('crm_secure_requests').update({ status: 'open', expires_at: addDays(LINK_DAYS), ...(manage ? { failed_attempts: 0, locked_until: null } : {}) }).eq('id', r.id);
+    await logSecure(db, r.id, me, 'extended', act === 'reopen' || r.status === 'revoked' ? `reopened for ${LINK_DAYS} days` : `link good for ${LINK_DAYS} more days`, ip);
+  } else if (act === 'unlock') {
+    // Clear a wrong-password lock early (the link itself, its days and its password stay as they are).
+    if (!mayManage(ctx, r)) return NextResponse.json({ error: 'Only the person who made this link can unlock it.' }, { status: 403 });
+    await db.from('crm_secure_requests').update({ failed_attempts: 0, locked_until: null }).eq('id', r.id);
+    await logSecure(db, r.id, me, 'unlocked', 'lock cleared by the team', ip);
   } else if (act === 'keep' || act === 'unkeep') {
     const keep = act === 'keep';
     await db.from('crm_secure_requests').update({ keep_files: keep, ...(keep ? {} : { purge_after: addDays(KEEP_DAYS) }) }).eq('id', r.id);

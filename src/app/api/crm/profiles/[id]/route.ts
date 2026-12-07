@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCrmContext, isAdminRole, isSuperAdminRole, forbidden, dbError, notFound } from '@/lib/crm-auth';
 import { adminClient } from '@/lib/supabase-admin';
+import { writeAuditLog } from '@/lib/audit';
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -44,6 +45,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (isAdminRole(String(tgt.role ?? '').toLowerCase())) return forbidden('Only a super admin can edit an admin\'s profile');
   }
 
+  let roleWas: string | null = null;
   // Role change is super-admin-only and MUST run here, server-side: RLS limits
   // authenticated writes on crm_profiles to the caller's OWN row, so the browser
   // cannot change anyone else's role (the write silently affects 0 rows). The
@@ -59,6 +61,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (!target) return notFound('Agent not found');
     if (target.role === 'super_admin') return forbidden('A super admin\'s role cannot be changed here');
     update.role = body.role;
+    roleWas = String(target.role ?? '');
   }
 
   if (Object.keys(update).length === 0) {
@@ -74,5 +77,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .single();
 
   if (error) return dbError('api/crm/profiles/[id]', error);
+  // Who can see everything changed: keep a record of it (it used to leave none).
+  if (roleWas !== null && roleWas !== update.role) {
+    await writeAuditLog({ actorId: ctx.userId, action: 'role_changed', targetType: 'agent', targetId: id, metadata: { from: roleWas, to: update.role }, req });
+  }
   return NextResponse.json({ profile: data });
 }

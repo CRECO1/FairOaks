@@ -35,7 +35,13 @@ export async function POST(req: NextRequest) {
 
   if (body.action === 'unsubscribe') {
     if (!token) return NextResponse.json({ error: 'bad request' }, { status: 400 });
-    const { data: client } = await db.from('crm_clients').select('id').eq('unsubscribe_token', token).maybeSingle();
+    let { data: client } = await db.from('crm_clients').select('id').eq('unsubscribe_token', token).maybeSingle();
+    // The card this link was sent to may have been merged into another since (the merge keeps the merged-away card's code).
+    // The link must still work: it unsubscribes the card that person now is. Same rule as api/campaigns/unsubscribe.
+    if (!client) {
+      const { data: merged } = await db.from('crm_contact_merges').select('keeper').eq('dup_unsubscribe_token', token).order('merged_at', { ascending: false }).limit(1).maybeSingle();
+      if (merged?.keeper) client = (await db.from('crm_clients').select('id').eq('id', merged.keeper).maybeSingle()).data;
+    }
     if (!client) return NextResponse.json({ error: 'not found' }, { status: 404 });
     await db.from('crm_clients').update({ unsubscribed_at: new Date().toISOString() }).eq('id', client.id);
     await db.from('crm_campaign_enrollments').update({ active: false }).eq('client_id', client.id);

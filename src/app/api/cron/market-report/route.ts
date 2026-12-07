@@ -95,7 +95,7 @@ async function run(req: NextRequest) {
       const subject = applyMerge(campaign.email_subject || 'CRECO — Texas Commercial Market Report', c);
       const result = await resend.emails.send({
         from: 'CRECO <noreply@crecotx.com>', to: c.email, subject, html, replyTo: 'zack@crecotx.com',
-        headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor('commercial', c.unsubscribe_token ?? '')}>` },
+        headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor('commercial', c.unsubscribe_token ?? '')}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
       });
       // Resend reports a rejected send in `error` instead of throwing; without this check a rejected email was counted as sent.
       if (result.error) throw new Error(result.error.message || 'send rejected');

@@ -190,7 +190,8 @@ async function run(req: NextRequest) {
             to: client.email,
             subject: emailSubject,
             html: body,
-            headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor(plan.business_unit, client.unsubscribe_token ?? '')}>` },
+            // Both headers, like the campaign sender: the second one makes the mail app's own Unsubscribe button work in one press.
+            headers: { 'List-Unsubscribe': `<${unsubscribeUrlFor(plan.business_unit, client.unsubscribe_token ?? '')}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
           });
           if (emailResult.error) throw new Error(emailResult.error.message || 'Resend rejected the send');
           providerId = emailResult.data?.id ?? null;

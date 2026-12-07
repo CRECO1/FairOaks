@@ -24,6 +24,7 @@ import { withJobLog } from '@/lib/cron-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
 import { adminClient } from '@/lib/supabase-admin';
+import { safeEqual } from '@/lib/secret-compare';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -58,7 +59,7 @@ async function sendAlert(subject: string, html: string) {
 async function run(req: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = req.headers.get('authorization');
-  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret || !safeEqual(authHeader, `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
