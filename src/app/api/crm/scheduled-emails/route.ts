@@ -4,6 +4,7 @@ import { adminClient } from '@/lib/supabase-admin';
 import { sendScheduledRow } from '@/lib/scheduled-emails';
 import { resolveSignature, withBodyStyle, withSignature } from '@/lib/agent-signature';
 import { findRepeat, mailboxOf, repeatAnswer } from '@/lib/send-repeat';
+import { claimForSend, finishClaim, releaseClaim, type Claim } from '@/lib/draft-guard-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -11,7 +12,9 @@ export const maxDuration = 60;
 // Your scheduled ("send later") emails. Personal: you only ever see and change your own.
 // GET                          → { items: [...] }  pending + failed ones
 // GET ?id=<id>                 → { preview } the email as the recipient gets it (body style + signature; the open-tracking pixel is never included), for the Preview button
-// POST { send_at, payload }    → schedule (payload = what Compose would POST to /api/gmail/send)
+// POST { send_at, payload }    → schedule (payload = what Compose would POST to /api/gmail/send). When the payload names the saved draft it was written in
+//                                (draftKey + draftRev), scheduling uses that draft up exactly as sending does: 409 { code: DRAFT_… } if another window
+//                                already sent, scheduled or changed it.
 // PATCH { id, action: 'cancel' | 'send_now' | 'reschedule', send_at? }   send_now answers 409 { repeat } when someone already got it; send again with confirmRepeat: repeat.token
 // PATCH { id, action: 'edit', to?, cc?, subject?, body? } → change what a still-waiting email says (signature is added at send time, so body is the text without it)
 const MAX_PENDING = 50;
@@ -48,8 +51,12 @@ export async function POST(req: NextRequest) {
   if (!ctx) return unauthorized();
   const b = await req.json().catch(() => null) as { send_at?: string; payload?: Record<string, unknown> } | null;
   const when = b?.send_at ? new Date(b.send_at) : null;
-  const p = b?.payload;
-  if (!when || isNaN(when.getTime()) || !p) return NextResponse.json({ error: 'send_at and payload are required' }, { status: 400 });
+  const raw = b?.payload;
+  if (!when || isNaN(when.getTime()) || !raw) return NextResponse.json({ error: 'send_at and payload are required' }, { status: 400 });
+  // Which draft this is, and which version of it. Kept out of the stored email: when its time comes the draft is long gone.
+  const { draftKey: draftKeyRaw, draftRev: draftRevRaw, ...p } = raw;
+  const draftKey = typeof draftKeyRaw === 'string' && draftKeyRaw.length > 0 && draftKeyRaw.length <= 200 ? draftKeyRaw : null;
+  const draftRev = typeof draftRevRaw === 'number' && Number.isSafeInteger(draftRevRaw) && draftRevRaw > 0 ? draftRevRaw : null;
   if (when.getTime() < Date.now() + 60_000) return NextResponse.json({ error: 'Pick a time at least a minute from now.' }, { status: 400 });
   if (when.getTime() > Date.now() + 90 * 86_400_000) return NextResponse.json({ error: 'You can schedule up to 90 days ahead.' }, { status: 400 });
   if (p.userId !== ctx.userId) return NextResponse.json({ error: 'That email is not yours to schedule.' }, { status: 403 });
@@ -60,12 +67,22 @@ export async function POST(req: NextRequest) {
   const { count } = await db.from('crm_scheduled_emails').select('id', { count: 'exact', head: true }).eq('user_id', ctx.userId).eq('status', 'pending');
   if ((count ?? 0) >= MAX_PENDING) return NextResponse.json({ error: `You already have ${MAX_PENDING} emails waiting. Cancel some first.` }, { status: 400 });
   const recipients = String(p.to).split(/[,;]+/).map(x => x.trim()).filter(Boolean);
+  // Draft guard: claim this version of the draft first, so two windows cannot both schedule (or one schedule and one send) the same email.
+  let claim: Claim | null = null;
+  if (draftKey && draftRev !== null) {
+    let c: Awaited<ReturnType<typeof claimForSend>>;
+    try { c = await claimForSend(db, ctx.userId, draftKey, draftRev); }
+    catch (e) { console.error('api/crm/scheduled-emails POST: draft claim failed', e instanceof Error ? e.message : e); return NextResponse.json({ error: 'Could not check this draft just now, so nothing was scheduled. Try again in a moment.' }, { status: 503 }); }
+    if (!c.ok) return NextResponse.json({ error: c.error.replace(/It was not sent again\.|It was not sent\./, 'It was not scheduled.'), code: c.code, at: c.at, how: c.how, rev: c.rev }, { status: 409 });
+    claim = c.claim;
+  }
   const { data, error } = await db.from('crm_scheduled_emails').insert({
     user_id: ctx.userId, send_at: when.toISOString(), payload: p,
     summary_to: recipients.slice(0, 3).join(', ') + (recipients.length > 3 ? ` +${recipients.length - 3}` : ''), summary_subject: String(p.subject).slice(0, 200),
   }).select('id, send_at, summary_to, summary_subject, status').single();
-  if (error) return dbError('api/crm/scheduled-emails POST', error);
-  return NextResponse.json({ item: data });
+  if (error) { if (claim) await releaseClaim(db, claim); return dbError('api/crm/scheduled-emails POST', error); }
+  if (claim) await finishClaim(db, claim, 'scheduled');
+  return NextResponse.json({ item: data, ...(claim ? { draftSent: { key: claim.key, rev: claim.rev } } : {}) });
 }
 
 export async function PATCH(req: NextRequest) {

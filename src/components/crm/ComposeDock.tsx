@@ -5,7 +5,7 @@ import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import DraftsSection from './DraftsSection';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
-import { checkRepeat, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
+import { checkRepeat, draftFields, draftRefusal, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
 import { loadGmailDraftFiles, reloadGmailDraftFiles, hasGmailSignature, type GmailDraftFiles } from '@/lib/gmail-draft-files';
 import { getDraft, listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts';
 
@@ -145,7 +145,7 @@ export default function ComposeDock(props: {
   const draftKey = request?.resumeKey ?? `dock:${(request?.to ?? 'new').toLowerCase()}${request?.subject ? ':' + request.subject.slice(0, 60) : ''}`;
 
   // Send later: the very same request Send would make, stored and sent by a job when its time comes.
-  async function schedule(sendAtIso: string, label: string, opts?: SendOpts) {
+  async function schedule(sendAtIso: string, label: string, opts?: SendOpts): Promise<SendResult> {
     const recipients = to.split(/[,;]+/).map(s => s.trim()).filter(Boolean);
     if (!recipients.length) { props.notify('Add at least one recipient'); return; }
     if (gmailBlock) { props.notify(gmailBlock); return; }
@@ -167,10 +167,12 @@ export default function ComposeDock(props: {
             to: recipients.join(', '), cc, bcc, individual: individual && !bcc.trim(),
             subject, body: fullBody, agentName: props.agentName, ccAgentIds: [], attachments: [], crmAttachments: crmFiles.map(f => ({ kind: f.kind, id: f.id })), followUpDays: followUp || undefined,
             ...(opts?.confirmRepeat ? { confirmRepeat: opts.confirmRepeat } : {}),
+            ...draftFields(opts),
           },
         }),
       });
       const json = await res.json().catch(() => ({}));
+      { const refused = draftRefusal(json); if (refused) return { draft: refused }; } // another window already sent, scheduled or changed this draft: the composer shows the choice
       if (!res.ok) { props.notify('Could not schedule it: ' + (json.error ?? res.status)); return; }
       props.notify(`Scheduled for ${label} — see it under Emails → Drafts`);
       window.dispatchEvent(new Event('crm-scheduled-changed'));
@@ -224,11 +226,12 @@ export default function ComposeDock(props: {
           ...(request?.threadId ? { threadId: request.threadId, inReplyTo: request.inReplyTo ?? undefined } : {}),
           to: recipients.join(', '), cc, bcc, individual: individual && !bcc.trim(),
           subject, body: fullBody, agentName: props.agentName, ccAgentIds: [], attachments: files, crmAttachments: crmFiles.map(f => ({ kind: f.kind, id: f.id })), followUpDays: followUp || undefined,
-          confirmRepeat: opts?.confirmRepeat,
+          confirmRepeat: opts?.confirmRepeat, ...draftFields(opts),
         }),
       });
       const json = await res.json().catch(() => ({}));
       if (res.status === 409 && json.repeat) return { repeat: json.repeat }; // these people already got it: the composer asks "Send again?"
+      { const refused = draftRefusal(json); if (refused) return { draft: refused }; } // another window already sent or changed this draft: the composer shows the choice
       if (!res.ok) { props.notify('Send failed: ' + (json.error ?? (res.status === 413 ? 'the attachments are too big for one email (about 3 MB in total) — remove one, or attach it from Deal docs' : res.status))); return; }
       props.notify(json.followUp?.due ? `Message sent · reminder set for ${json.followUp.label}` : 'Message sent');
       if (bodyRef.current) bodyRef.current.innerHTML = '';

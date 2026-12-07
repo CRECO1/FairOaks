@@ -4,8 +4,9 @@
 // How it knows: when the CRM writes a draft it stamps the draft's context with who wrote it and a fingerprint of exactly what it
 // wrote ({ auto: { by, sum } }). The email window rewrites a draft's context whenever it saves, so the stamp is gone the moment a
 // person opens the draft; and if anything else changes the draft while leaving the stamp, the fingerprint no longer matches.
-// A draft is replaced only when the stamp is there, is ours, and still matches. The write itself is conditional on the row being
-// the one we just read, so a save that lands between our read and our write wins and ours does nothing.
+// A draft is replaced only when the stamp is there, is ours, and still matches. The write itself is conditional on the draft still
+// being the version we just read (crm_email_drafts.rev, which the database raises on every save: lib/draft-guard.ts), so a save that
+// lands between our read and our write wins and ours does nothing.
 // Drafts written before this file existed carry no stamp: they are treated as a person's and kept.
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -16,7 +17,7 @@ export type SystemDraft = { userId: string; key: string; subject: string; to: st
 export type SystemDraftResult = 'made' | 'replaced' | 'kept';
 
 type Content = { subject?: string | null; to_emails?: string | null; more_to?: string | null; cc_emails?: string | null; bcc_emails?: string | null; body_html?: string | null };
-export type StoredDraft = Content & { context?: unknown; updated_at?: string | null };
+export type StoredDraft = Content & { context?: unknown; updated_at?: string | null; rev?: number | string | null };
 
 /** A fingerprint of everything in a draft that a person can change. */
 export function draftSum(d: Content): string {
@@ -39,7 +40,7 @@ export async function saveSystemDraft(db: SupabaseClient, d: SystemDraft): Promi
   const fresh = { ...content, context: { kind: 'dock', label: d.label, auto: { by: d.by, sum: draftSum(content) } }, updated_at: new Date().toISOString() };
 
   const { data: cur, error: readErr } = await db.from('crm_email_drafts')
-    .select('subject, to_emails, more_to, cc_emails, bcc_emails, body_html, context, updated_at')
+    .select('subject, to_emails, more_to, cc_emails, bcc_emails, body_html, context, updated_at, rev')
     .eq('user_id', d.userId).eq('draft_key', d.key).maybeSingle();
   if (readErr) throw new Error(readErr.message);
 
@@ -50,10 +51,10 @@ export async function saveSystemDraft(db: SupabaseClient, d: SystemDraft): Promi
     throw new Error(error.message);
   }
   const row = cur as StoredDraft;
-  if (!row.updated_at || !untouchedSystemDraft(row, d.by)) return 'kept';
+  if (row.rev === null || row.rev === undefined || !untouchedSystemDraft(row, d.by)) return 'kept';
 
   const { data: done, error } = await db.from('crm_email_drafts').update(fresh)
-    .eq('user_id', d.userId).eq('draft_key', d.key).eq('updated_at', row.updated_at).select('draft_key');
+    .eq('user_id', d.userId).eq('draft_key', d.key).eq('rev', row.rev).select('draft_key');
   if (error) throw new Error(error.message);
   return done?.length ? 'replaced' : 'kept';     // nothing matched: it was saved by someone between our read and our write
 }

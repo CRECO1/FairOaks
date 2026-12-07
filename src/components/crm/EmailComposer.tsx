@@ -8,10 +8,12 @@ import type { CrmAttachItem } from '@/lib/crm-attachments';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { confirmDialog } from '@/lib/confirm-dialog';
-import { getDraft, saveDraft, deleteDraft, type DraftContext } from '@/lib/email-drafts';
+import { getDraft, writeLocalDraft, pushDraft, deleteDraft, dropLocalDraft, draftRev, draftUnsynced, draftSettled, fetchDraft, takeServerDraft, draftFilesKey, holdDraftOpen, announceDraft, onDraftEvent, type DraftContext, type DraftHold, type ServerDraft } from '@/lib/email-drafts';
+import { sameDraftText, SENDING_FRESH_MS, type DraftText } from '@/lib/draft-guard';
+import { holdText } from '@/lib/draft-hold';
 import { chicagoLocalToUTC, chicagoToday } from '@/lib/chicago-time';
 import { shrinkImage } from '@/lib/image-shrink';
-import { repeatDialog, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
+import { repeatDialog, type DraftRefusal, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
 import type { RepeatInfo } from '@/lib/send-threading';
 import { addPendingSend, elementReachable, sendingToLabel } from '@/lib/pending-sends';
 
@@ -177,8 +179,9 @@ export type EmailComposerProps = {
   followUp?: number; setFollowUp?: (days: number) => void;
   sending: boolean;
   sendLabel?: string;
-  // `opts.confirmRepeat` = the person answered the repeat warning with "Send again": pass it on in the request. Hand back
-  // { repeat } (and show no error) when the server refused because these people already got this email.
+  // `opts.confirmRepeat` = the person answered the repeat warning with "Send again"; `opts.draft` = the saved draft this email was written
+  // in and its version: pass both on in the request (spread draftFields(opts)). Hand back { repeat } when the server refused because these
+  // people already got this email, or { draft: draftRefusal(json) } when it refused because of the draft, and show no error for either.
   onSend: (opts?: SendOpts) => SendResult | Promise<SendResult>;
   // "Send later": hand back the chosen moment (ISO) and how to describe it. Omit to hide the button.
   onSchedule?: (whenIso: string, label: string, opts?: SendOpts) => SendResult | Promise<SendResult>;
@@ -190,6 +193,12 @@ export type EmailComposerProps = {
 };
 
 const UNDO_SECONDS = 5;
+const ALSO_OPEN = 'Also open in another window';
+// The two buttons in the note shown when this window's copy of a draft may not be saved or sent until the person chooses (words: lib/draft-hold.ts).
+const holdBtn = (main: boolean, mobile: boolean): React.CSSProperties => ({
+  minHeight: mobile ? 44 : 34, padding: '0 14px', borderRadius: 9, fontSize: 13.5, fontWeight: 700, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif", whiteSpace: 'nowrap', flex: mobile ? '1 1 0' : undefined,
+  border: main ? '1px solid var(--k-111)' : '1px solid var(--k-d1d5db)', background: main ? 'var(--k-111)' : 'var(--k-fff)', color: main ? 'var(--k-fff)' : 'var(--k-374151)',
+});
 // A click meant for something else must not send: Send ignores clicks this long after the composer appears, changes between its
 // phone and desktop shape, or the browser window comes to the front (the click that woke the window). The keyboard shortcut is deliberate, so it is not held.
 const TAP_GUARD_MS = 500;
@@ -242,6 +251,8 @@ export default function EmailComposer(p: EmailComposerProps) {
     return () => { live = false; };
   }, []);
   const [count, setCount] = useState<number | null>(null);
+  const countRef = useRef<number | null>(null);
+  countRef.current = count;
   const [checking, setChecking] = useState(false); // asking the server whether these people already got this email (before the countdown)
   const checkingRef = useRef(false);
   const okRepeat = useRef<string | undefined>(undefined); // the earlier email the person said "Send again" about, for the send that follows
@@ -293,29 +304,103 @@ export default function EmailComposer(p: EmailComposerProps) {
   const syncMirror = () => { const el = p.bodyRef.current; if (el) mirror.current = { html: el.innerHTML.trim(), text: (el.innerText ?? '').trim() }; };
   const firing = useRef(false); // a send is in flight: don't re-save the text that is on its way out
   const filesRef = useRef<CrmAttachItem[]>([]); filesRef.current = p.crmFiles?.items ?? []; // the newest attached CRM files, for the delayed autosave
-  const saveNow = () => {
-    if (!p.draftKey || firing.current) return;
+
+  // Draft guard (lib/draft-guard.ts). This window remembers which saved version of the draft its text started from (`baseRef`) and says
+  // so with every save, discard and send, so it can never overwrite a version it has not seen or send one that already went. When the
+  // stored draft turns out to be a different version, or sent, or gone, the window goes "on hold": nothing is saved or sent from it
+  // until the person picks one of the two buttons in the note above Send.
+  const wid = useMemo(() => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, []); // this window, to tell its own saves from another's
+  const baseRef = useRef<number | null>(null);
+  const baseRead = useRef(false);
+  if (!baseRead.current && typeof window !== 'undefined') { baseRead.current = true; baseRef.current = p.draftKey ? draftRev(p.draftKey) : null; }
+  const [hold, setHoldState] = useState<DraftHold | null>(null);
+  const holdRef = useRef<DraftHold | null>(null);
+  const [answering, setAnswering] = useState(false);
+  const dead = useRef(false);                     // this copy was thrown away: the closing save must not bring it back
+  const inStep = useRef<string | null>(null);     // everything in the draft as it was when last known to match the saved version
+  const written = useRef<string | null>(null);    // the same, as last written to this browser's copy
+  const pushing = useRef(false), pushAgain = useRef(false);
+  const [peers, setPeers] = useState<string[]>([]); // other windows of this browser with this same draft open
+  const stampOf = (v: { subject: string; to: string; moreTo: string; cc: string; bcc: string; html: string; files: Array<{ kind: string; id: string }> }) =>
+    JSON.stringify([v.subject, v.to, v.moreTo, v.cc, v.bcc, v.html, v.files.map(f => `${f.kind}:${f.id}`).join(',')]);
+  const stampNow = () => { const l = lastRef.current; return stampOf({ subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, html: mirror.current.html, files: filesRef.current }); };
+  // Does the stored draft say exactly what is on screen, with the same CRM documents attached? (Its text goes through the same cleaning
+  // the editor applies, so only real differences count.)
+  const sameAsEditor = (s: ServerDraft) => {
+    const l = lastRef.current; const box = document.createElement('div'); box.innerHTML = s.draft.bodyHtml ? sanitizeHtml(s.draft.bodyHtml) : '';
+    const here: DraftText = { subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: mirror.current.html, files: p.crmFiles ? draftFilesKey(filesRef.current) : '' };
+    return sameDraftText({ ...s.draft, bodyHtml: box.innerHTML.trim(), files: p.crmFiles ? draftFilesKey(s.draft.context.files) : '' }, here);
+  };
+  const enterHold = (h: DraftHold) => {
+    holdRef.current = h; setHoldState(h);
+    setDraftNote(n => (n === 'Saving…' ? 'Saved on this device' : n));   // the save was refused: what was typed is kept here, not on the server
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    // A countdown that is running stops: this copy does not go out until the person has chosen.
+    if (countRef.current !== null && countRef.current > 0) { setCount(null); p.notify?.('Send stopped: this draft changed somewhere else. See the note above the Send button.'); }
+  };
+  const clearHold = () => { holdRef.current = null; setHoldState(null); };
+  // Send this browser's copy to the server, one request at a time, each naming the version the one before it made.
+  const pushLoop = async () => {
+    const key = p.draftKey;
+    if (!key) return;
+    if (pushing.current) { pushAgain.current = true; return; }
+    pushing.current = true;
+    try {
+      do {
+        pushAgain.current = false;
+        if (holdRef.current || dead.current || !getDraft(key)) break;
+        const sent = written.current;
+        const r = await pushDraft(key, { base: baseRef.current, by: wid });
+        if (r.ok) { baseRef.current = r.rev; inStep.current = sent; setDraftNote(n => (n === 'Saving…' || n === 'Saved on this device' ? 'Draft saved' : n)); }
+        else if ('hold' in r) { enterHold(r.hold); break; }
+        else { setDraftNote(n => (n === 'Saving…' ? 'Saved on this device' : n)); break; }
+      } while (pushAgain.current);
+    } finally { pushing.current = false; }
+  };
+  const saveNow = (leaving?: 'close' | 'page') => {
+    const key = p.draftKey;
+    if (!key || firing.current || holdRef.current || dead.current) return;
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     syncMirror();
     const html = mirror.current.html;
     const text = mirror.current.text;
     const l = lastRef.current;
     // Only a draft with body text is worth keeping — and it stops a just-sent email leaving a subject-only ghost behind.
-    const empty = !text;
-    if (empty) { deleteDraft(p.draftKey); setDraftNote(''); return; }
-    const files = filesRef.current.map(f => ({ kind: f.kind, id: f.id, name: f.name, size: f.size, type: f.type, ...(f.sub ? { sub: f.sub } : {}) }));
-    saveDraft({ key: p.draftKey, subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, context: { ...(p.draftContext ?? { kind: 'dock' }), ...(files.length ? { files } : {}) } });
-    setDraftNote('Draft saved');
+    if (!text) {
+      if (getDraft(key) || baseRef.current !== null) deleteDraft(key, { base: baseRef.current, by: wid });
+      baseRef.current = null; inStep.current = null; written.current = null;
+      setDraftNote(''); return;
+    }
+    const s = stampNow();
+    // Nothing changed since it was last saved or loaded: opening a draft and closing it again must not make a new version of it.
+    if (s === inStep.current) return;
+    if (s !== written.current || !getDraft(key)) {
+      const files = filesRef.current.map(f => ({ kind: f.kind, id: f.id, name: f.name, size: f.size, type: f.type, ...(f.sub ? { sub: f.sub } : {}) }));
+      writeLocalDraft({ key, subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, context: { ...(p.draftContext ?? { kind: 'dock' }), ...(files.length ? { files } : {}) } }, { base: baseRef.current });
+      written.current = s;
+    }
+    setDraftNote('Saving…');
+    // Leaving: this window will not be here for the answer, so the browser's own record of the version is used (it was set one line up).
+    if (leaving) void pushDraft(key, { by: wid, keepalive: leaving === 'page' }); else void pushLoop();
   };
   const attachedKey = (p.crmFiles?.items ?? []).map(f => `${f.kind}:${f.id}`).join(',');
   const mountedOnce = useRef(false);
   useEffect(() => { if (!mountedOnce.current) { mountedOnce.current = true; return; } scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [attachedKey]);
   const scheduleSave = () => {
-    if (!p.draftKey) return;
+    if (!p.draftKey || holdRef.current) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(saveNow, 1200);
   };
-  const clearDraft = () => { mirror.current = { html: '', text: '' }; if (p.draftKey) { if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; } deleteDraft(p.draftKey); } setDraftNote(''); };
+  // `why: 'sent'` = the email went out (or was scheduled): other windows showing this draft are told so.
+  const clearDraft = (why: 'sent' | 'discarded' = 'discarded') => {
+    mirror.current = { html: '', text: '' };
+    if (p.draftKey) {
+      if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+      deleteDraft(p.draftKey, { base: baseRef.current, by: wid, reason: why });
+      baseRef.current = null; inStep.current = null; written.current = null;
+    }
+    setDraftNote('');
+  };
   useEffect(() => {
     if (!p.draftKey) return;
     const d = getDraft(p.draftKey);
@@ -328,19 +413,169 @@ export default function EmailComposer(p: EmailComposerProps) {
       if (!p.cc.trim() && d.cc) { p.setCc(d.cc); setShowCc(true); }
       if (!bcc.trim() && d.bcc && p.setBcc) { p.setBcc(d.bcc); setShowBcc(true); }
       if (d.context.files?.length && p.crmFiles && !p.crmFiles.items.length) p.crmFiles.setItems(d.context.files as CrmAttachItem[]);
+      // What the saved draft looks like once it is in the editor. If the copy here is in step with the server, an unchanged window saves nothing.
+      if (!draftUnsynced(p.draftKey)) inStep.current = written.current = stampOf({ subject: d.subject, to: d.to, moreTo: d.moreTo, cc: d.cc, bcc: d.bcc, html: mirror.current.html, files: d.context.files ?? [] });
       setDraftNote('Draft restored');
     }
-    return () => { saveNow(); };
+    return () => { saveNow('close'); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [p.subject, p.moreTo, p.cc, bcc]);
   // Leaving the page (a reload, closing the tab): keep what was typed in the last second, which the delayed save has not written yet.
   const saveNowRef = useRef(saveNow); saveNowRef.current = saveNow;
   useEffect(() => {
-    const on = () => saveNowRef.current();
+    const on = () => saveNowRef.current('page');
     window.addEventListener('pagehide', on);
     return () => window.removeEventListener('pagehide', on);
   }, []);
+
+  // Put a version of the draft from the server into this window (the person chose it, or nothing unsaved was here).
+  const loadVersion = (s: ServerDraft) => {
+    const key = p.draftKey, body = p.bodyRef.current;
+    if (!key || !body) return;
+    const d = s.draft;
+    body.innerHTML = d.bodyHtml ? sanitizeHtml(d.bodyHtml) : '';
+    syncMirror();
+    if (!p.subjectReadOnly) p.setSubject(d.subject);
+    p.setMoreTo(d.moreTo);
+    p.setCc(d.cc); if (d.cc.trim()) setShowCc(true);
+    if (p.setBcc) { p.setBcc(d.bcc); if (d.bcc.trim()) setShowBcc(true); }
+    const files = (d.context.files ?? []) as CrmAttachItem[];
+    p.crmFiles?.setItems(files);
+    takeServerDraft(key, s);
+    baseRef.current = s.rev;
+    inStep.current = written.current = stampOf({ subject: p.subjectReadOnly ? p.subject : d.subject, to: p.to ?? '', moreTo: d.moreTo, cc: d.cc, bcc: p.setBcc ? d.bcc : bcc, html: mirror.current.html, files: p.crmFiles ? files : [] });
+    clearHold();
+    setDraftNote('Draft updated');
+  };
+  // Ask the server what is stored under this draft's name now, and compare it with what this window holds. Run when the window opens,
+  // when it comes back to the front, and when another window says it saved. Never changes text that has not been saved.
+  const freshBusy = useRef(false);
+  const checkFresh = async () => {
+    const key = p.draftKey;
+    if (!key || firing.current || dead.current || freshBusy.current) return;
+    freshBusy.current = true;
+    try {
+      await draftSettled(key);               // this window's own save lands first
+      if (pushing.current) return;           // still saving: the save's own answer will say
+      const f = await fetchDraft(key);
+      if (!f || dead.current || firing.current || pushing.current) return;
+      syncMirror();
+      const base = baseRef.current;
+      if (f.row) {
+        if (base !== null && f.row.rev === base) return;                       // the version this window has: nothing happened elsewhere
+        if (holdRef.current) { if (holdRef.current.kind === 'changed') enterHold({ kind: 'changed', rev: f.row.rev, at: f.row.updatedAt }); return; }
+        if (sameAsEditor(f.row)) {                                            // the same words (this draft's own text, saved by another road)
+          // This browser's stored copy becomes that version too (it may still hold what was here a second ago).
+          baseRef.current = f.row.rev; takeServerDraft(key, f.row); inStep.current = written.current = stampNow(); return;
+        }
+        const untouched = inStep.current !== null ? stampNow() === inStep.current : !mirror.current.text;
+        if (untouched) { loadVersion(f.row); return; }                        // nothing unsaved here: simply show the newer version
+        enterHold({ kind: 'changed', rev: f.row.rev, at: f.row.updatedAt });
+        return;
+      }
+      // Nothing is stored under this name now.
+      if (base === null) return;                                              // this window's text has not reached the server yet
+      const m = f.mark && f.mark.rev >= base ? f.mark : null;
+      if (m && m.how === 'sending' && Date.now() - Date.parse(m.sent_at) < SENDING_FRESH_MS) return;   // on its way out from another window right now
+      enterHold(m ? { kind: m.how === 'sending' ? 'unknown' : 'sent', at: Date.parse(m.sent_at), how: m.how } : { kind: 'gone' });
+    } finally { freshBusy.current = false; }
+  };
+  const checkFreshRef = useRef(checkFresh); checkFreshRef.current = checkFresh;
+  const enterHoldRef = useRef(enterHold); enterHoldRef.current = enterHold;
+  useEffect(() => {
+    const key = p.draftKey;
+    if (!key) return;
+    const release = holdDraftOpen(key);
+    const off = onDraftEvent(e => {
+      if (e.key !== key || e.by === wid) return;
+      if (e.t === 'open') { setPeers(a => (a.includes(e.by) ? a : [...a, e.by])); announceDraft({ t: 'here', key, by: wid }); }
+      else if (e.t === 'here') setPeers(a => (a.includes(e.by) ? a : [...a, e.by]));
+      else if (e.t === 'closed') setPeers(a => a.filter(x => x !== e.by));
+      else if (e.t === 'saved') void checkFreshRef.current();
+      // Sent or discarded in another window. Only if it is about the version this window has (or a later one): the same name is reused for the next email.
+      else if (baseRef.current !== null && !firing.current && (e.rev === null || e.rev === undefined || e.rev >= baseRef.current)) {
+        enterHoldRef.current(e.t === 'sent' ? { kind: 'sent', at: e.at ?? Date.now() } : { kind: 'gone' });
+      }
+    });
+    announceDraft({ t: 'open', key, by: wid });
+    const first = setTimeout(() => void checkFreshRef.current(), 500);
+    let last = 0;
+    const onFront = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < 4000) return;
+      last = Date.now();
+      setPeers([]); announceDraft({ t: 'open', key, by: wid });   // who else still has it open
+      void checkFreshRef.current();                                 // and did another device change or send it
+    };
+    window.addEventListener('focus', onFront); document.addEventListener('visibilitychange', onFront);
+    return () => { clearTimeout(first); off(); release(); announceDraft({ t: 'closed', key, by: wid }); window.removeEventListener('focus', onFront); document.removeEventListener('visibilitychange', onFront); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The two answers to "changed somewhere else", and the two to "already sent" / "discarded somewhere else".
+  const goneNow = (f: { mark: { rev: number; sent_at: string; how: string } | null }) => {
+    const base = baseRef.current, m = f.mark && (base === null || f.mark.rev >= base) ? f.mark : null;
+    enterHold(m ? { kind: m.how === 'sending' ? 'unknown' : 'sent', at: Date.parse(m.sent_at), how: m.how } : { kind: 'gone' });
+  };
+  const answer = async (which: 'theirs' | 'mine') => {
+    const key = p.draftKey;
+    if (!key || answering) return;
+    setAnswering(true);
+    try {
+      const f = await fetchDraft(key);
+      if (!f) { p.notify?.('Could not reach the CRM just now. Check your connection and try again.'); return; }
+      if (!f.row) { goneNow(f); return; }                                       // it was sent or discarded since the note appeared
+      if (which === 'theirs') { loadVersion(f.row); return; }
+      // Keep mine: save this window's text over the version stored now. It was shown and chosen, so it is not a blind overwrite.
+      baseRef.current = f.row.rev; inStep.current = null; written.current = null;
+      clearHold(); saveNow();
+    } finally { setAnswering(false); }
+  };
+  const dropCopy = () => {
+    if (!p.draftKey) return;
+    dead.current = true;
+    mirror.current = { html: '', text: '' };
+    if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
+    dropLocalDraft(p.draftKey);
+    clearHold(); setDraftNote('');
+    p.onDiscard();
+  };
+  const keepAsNew = () => {
+    baseRef.current = null; inStep.current = null; written.current = null;
+    clearHold(); saveNow();
+    p.notify?.('Kept as a new draft.');
+  };
+  // Before a send: let the draft's last save land, so the send can name the version it is sending.
+  const settleDraft = async () => {
+    const key = p.draftKey;
+    if (!key) return;
+    const until = Date.now() + 6000;
+    do {
+      await Promise.race([draftSettled(key), new Promise(r => setTimeout(r, Math.max(0, until - Date.now())))]);
+      await new Promise(r => setTimeout(r, 0));
+    } while (pushing.current && Date.now() < until);
+  };
+  const draftNow = () => (p.draftKey && baseRef.current !== null ? { key: p.draftKey, rev: baseRef.current } : undefined);
+  // The server would not send because of the draft's state: show why, with the choices. `retry` sends again (once) when "changed" turns
+  // out to be this window's own last save landing a moment late.
+  const refused = async (d: DraftRefusal, retry?: () => SendResult | Promise<SendResult>): Promise<void> => {
+    if (d.code === 'DRAFT_SENDING') { p.notify?.(d.error ?? 'This email is being sent from another window right now.'); return; }
+    if (d.code === 'DRAFT_CHANGED' && p.draftKey) {
+      const f = await fetchDraft(p.draftKey);
+      syncMirror();
+      if (f?.row && retry && sameAsEditor(f.row)) {
+        baseRef.current = f.row.rev;
+        const again = await retry();
+        if (again && again.draft) await refused(again.draft);
+        else if (again && again.repeat) p.notify?.('Not sent: another copy went out in the meantime. Check your Sent folder first.');
+        return;
+      }
+      if (f?.row) { enterHold({ kind: 'changed', rev: f.row.rev, at: f.row.updatedAt }); return; }
+      if (f) { goneNow(f); return; }
+    }
+    if (d.code === 'DRAFT_UNKNOWN' && d.error) p.notify?.(d.error);
+    const at = d.at && !isNaN(Date.parse(d.at)) ? Date.parse(d.at) : Date.now();
+    enterHold(d.code === 'DRAFT_CHANGED' ? { kind: 'changed', rev: d.rev ?? 0, at } : d.code === 'DRAFT_SENT' ? { kind: 'sent', at, how: d.how } : d.code === 'DRAFT_UNKNOWN' ? { kind: 'unknown', at } : { kind: 'gone' });
+  };
 
   // Phones: while writing, publish how tall the on-screen keyboard is (--kb) so the Send bar, which sticks to the bottom of
   // its scrolling card, rides just above the keyboard instead of hiding behind it. A fixed/sticky box follows the full-height
@@ -355,8 +590,6 @@ export default function EmailComposer(p: EmailComposerProps) {
   }, [p.isMobile]);
 
   // ── undo send ──
-  const countRef = useRef<number | null>(null);
-  countRef.current = count;
   useEffect(() => {
     if (count === null) return;
     if (count > 0) { const t = setTimeout(() => setCount(c => (c === null ? null : c - 1)), 1000); return () => clearTimeout(t); }
@@ -365,19 +598,23 @@ export default function EmailComposer(p: EmailComposerProps) {
     firing.current = true;
     (async () => {
       try {
-        let res = await p.onSend({ confirmRepeat: okRepeat.current });
+        await settleDraft();
+        if (holdRef.current) return;   // it changed somewhere else during the countdown: the note is showing and nothing goes
+        let res = await p.onSend({ confirmRepeat: okRepeat.current, draft: draftNow() });
         // The server found a repeat the check at the click did not (it was slow, or another copy went out during the countdown): ask now.
         if (res && res.repeat) {
           const again = res.repeat;
-          res = (await repeatDialog(again, { names: p.nameFor })) ? await p.onSend({ confirmRepeat: again.token }) : undefined;
+          res = (await repeatDialog(again, { names: p.nameFor })) ? await p.onSend({ confirmRepeat: again.token, draft: draftNow() }) : undefined;
           if (res && res.repeat) p.notify?.('Not sent: another copy went out in the meantime. Check your Sent folder first.');
         }
+        // Another window already sent this draft, is sending it, or changed it: nothing went from here.
+        if (res && res.draft) { const keep = okRepeat.current; await refused(res.draft, () => p.onSend({ confirmRepeat: keep, draft: draftNow() })); }
       } finally {
         okRepeat.current = undefined;
         // The caller empties the editor once a send succeeds; that is our cue the draft is spent.
         const el = p.bodyRef.current;
         firing.current = false;
-        if (!el || !(el.innerText ?? '').trim()) clearDraft(); else saveNow();
+        if (!el || !(el.innerText ?? '').trim()) clearDraft('sent'); else saveNow();
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -412,9 +649,11 @@ export default function EmailComposer(p: EmailComposerProps) {
     okRepeat.current = found.token;
     return true;
   };
+  const onHold = () => { if (!holdRef.current) return false; p.notify?.('First choose what to do with this draft: see the note above the Send button.'); return true; };
   const trySend = async (via: 'click' | 'key' = 'click') => {
     if (p.sending || count !== null || checkingRef.current) return;
     if (via === 'click' && Date.now() - armedAt.current < TAP_GUARD_MS) return;
+    if (onHold()) return;
     checkingRef.current = true;
     try { await trySendNow(); } finally { checkingRef.current = false; }
   };
@@ -429,7 +668,7 @@ export default function EmailComposer(p: EmailComposerProps) {
     const drafty = sendWarnings(previewItems).filter(w => w.level === 'draft');
     if (drafty.length && !(await confirmDialog(`Before you send:\n\n${drafty.map(w => `• ${w.text}`).join('\n')}\n\nSend anyway?`, { confirmLabel: 'Send anyway' }))) return;
     if (!(await clearOfRepeat())) return;
-    if (p.sending || countRef.current !== null) return;
+    if (p.sending || countRef.current !== null || holdRef.current) return;
     saveNow();
     setCount(UNDO_SECONDS);
   };
@@ -438,6 +677,7 @@ export default function EmailComposer(p: EmailComposerProps) {
   const trySchedule = async (iso: string, label: string) => {
     setSchedOpen(false);
     if (!p.onSchedule || p.sending || count !== null || checkingRef.current) return;
+    if (onHold()) return;
     checkingRef.current = true;
     try { await tryScheduleNow(iso, label); } finally { checkingRef.current = false; }
   };
@@ -449,13 +689,20 @@ export default function EmailComposer(p: EmailComposerProps) {
     if (!p.subjectReadOnly && !p.subject.trim()) { p.notify?.('Add a subject first'); subjRef.current?.focus(); return; }
     if (!text) { p.notify?.('Write a message first'); p.bodyRef.current?.focus(); return; }
     if (!(await clearOfRepeat('Schedule anyway'))) return;
+    if (holdRef.current) return;
     saveNow();
     firing.current = true;
-    try { await p.onSchedule(iso, label, { confirmRepeat: okRepeat.current }); } finally {
+    try {
+      await settleDraft();
+      if (holdRef.current) return;
+      const keep = okRepeat.current;
+      const res = await p.onSchedule(iso, label, { confirmRepeat: keep, draft: draftNow() });
+      if (res && res.draft) await refused(res.draft, () => p.onSchedule!(iso, label, { confirmRepeat: keep, draft: draftNow() }));
+    } finally {
       okRepeat.current = undefined;
       const el = p.bodyRef.current;
       firing.current = false;
-      if (!el || !(el.innerText ?? '').trim()) clearDraft(); else saveNow();
+      if (!el || !(el.innerText ?? '').trim()) clearDraft('sent'); else saveNow();
     }
   };
   const schedPresets = (): Array<[string, string, string]> => {
@@ -608,8 +855,8 @@ export default function EmailComposer(p: EmailComposerProps) {
         </div>
       )}
 
-      {/* Everything except the send bar freezes while the undo countdown runs */}
-      <div inert={busy} style={dock ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', opacity: busy ? 0.55 : 1 } : { opacity: busy ? 0.55 : 1 }}>
+      {/* Everything except the send bar freezes while the undo countdown runs, and while a note about the draft (changed somewhere else, already sent) waits for its answer */}
+      <div inert={busy || !!hold} style={dock ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflowY: 'auto', opacity: busy ? 0.55 : hold ? 0.7 : 1 } : { opacity: busy ? 0.55 : hold ? 0.7 : 1 }}>
         {p.replyingTo && (
           <div style={{ padding: '7px 14px', background: 'var(--k-eff6ff)', borderBottom: '1px solid var(--k-bfdbfe)', fontSize: 12, color: 'var(--k-1d4ed8)' }}>
             ↩ Replying to “{p.replyingTo}” — stays in the same Gmail thread
@@ -804,7 +1051,7 @@ export default function EmailComposer(p: EmailComposerProps) {
 
       {/* In the docked window the files sit outside the scrolling message, by name, so what is attached is always in view above Send. */}
       {dock && previewItems.length > 0 && (
-        <div aria-label="Attached files" inert={busy} style={{ flexShrink: 0, maxHeight: p.isMobile ? '18vh' : 108, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
+        <div aria-label="Attached files" inert={busy || !!hold} style={{ flexShrink: 0, maxHeight: p.isMobile ? '18vh' : 108, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 6, padding: '8px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
           {previewItems.map(f => (
             <span key={f.key} title={f.name} style={{ ...CHIP, maxWidth: '100%' }}>
               <span aria-hidden>📎</span>
@@ -825,10 +1072,28 @@ export default function EmailComposer(p: EmailComposerProps) {
             style={{ height: p.isMobile ? 40 : 30, border: '1px solid var(--k-d1d5db)', borderRadius: 8, background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 13, padding: '0 8px', fontFamily: "'DM Sans',sans-serif" }}>
             {FOLLOW_UP_CHOICES.map(c => <option key={c.days} value={c.days}>{c.label}</option>)}
           </select>
-          {p.isMobile && draftNote && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--k-9ca3af)', whiteSpace: 'nowrap' }}>{draftNote}</span>}
+          {p.isMobile && (draftNote || peers.length > 0) && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--k-9ca3af)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{peers.length > 0 ? `${ALSO_OPEN}${draftNote ? ' · ' : ''}` : ''}{draftNote}</span>}
         </div>
       )}
-      <div style={{ position: dock ? 'relative' : 'sticky', bottom: dock ? 0 : 'var(--kb, 0px)', display: 'flex', alignItems: 'center', gap: 10, ...(p.isMobile ? { flexWrap: 'wrap' as const, rowGap: 8, ...(dock ? {} : { marginTop: 'auto', zIndex: 3 }) } : {}), padding: p.isMobile ? '10px 12px calc(10px + env(safe-area-inset-bottom))' : '10px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
+      <div style={{ position: dock ? 'relative' : 'sticky', bottom: dock ? 0 : 'var(--kb, 0px)', display: 'flex', alignItems: 'center', gap: p.isMobile || hold ? '8px 10px' : 10, ...(p.isMobile ? { flexWrap: 'wrap' as const, ...(dock ? {} : { marginTop: 'auto', zIndex: 3 }) } : hold ? { flexWrap: 'wrap' as const } : {}), padding: p.isMobile ? '10px 12px calc(10px + env(safe-area-inset-bottom))' : '10px 12px', background: 'var(--k-fff)', borderTop: '1px solid var(--k-e5e7eb)' }}>
+        {hold && !busy && (
+          <div role="alert" data-draft-hold={hold.kind} style={{ flex: '1 1 100%', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '10px 12px', background: 'var(--k-fffbeb)', border: '1px solid var(--k-fde68a)', borderRadius: 10, fontSize: 13.5, lineHeight: 1.45, color: 'var(--k-92400e)', fontFamily: "'DM Sans',sans-serif" }}>
+            <span style={{ flex: '1 1 240px', minWidth: 0, fontWeight: 600 }}>{holdText(hold)}</span>
+            <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap', ...(p.isMobile ? { flex: '1 1 100%' } : {}) }}>
+              {hold.kind === 'changed' ? (
+                <>
+                  <button type="button" disabled={answering} onClick={() => void answer('theirs')} style={holdBtn(true, p.isMobile)}>Load that version</button>
+                  <button type="button" disabled={answering} onClick={() => void answer('mine')} style={holdBtn(false, p.isMobile)}>Keep mine</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={dropCopy} style={holdBtn(true, p.isMobile)}>Discard this copy</button>
+                  <button type="button" onClick={keepAsNew} style={holdBtn(false, p.isMobile)}>Keep as a new draft</button>
+                </>
+              )}
+            </span>
+          </div>
+        )}
         {busy ? (
           <>
             <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, color: 'var(--k-374151)' }} role="status" aria-live="polite">Sending in {count}…</div>
@@ -849,13 +1114,13 @@ export default function EmailComposer(p: EmailComposerProps) {
                     style={{ width: 48, height: 48, flexShrink: 0, background: 'var(--k-f3f4f6)', border: 'none', borderRadius: 12, fontSize: 18, cursor: 'pointer' }}>📎</button>
                 )}
                 <div style={{ position: 'relative', display: 'inline-flex', flexShrink: p.isMobile ? 1 : 0, flex: p.isMobile ? '1 1 auto' : undefined, minWidth: 0 }}>
-                  <button type="button" onClick={() => void trySend('click')} disabled={p.sending || checking} title="Send (⌘/Ctrl+Enter)"
-                    style={{ minWidth: p.isMobile ? 0 : 92, flex: p.isMobile ? 1 : undefined, height: p.isMobile ? 48 : 40, padding: '0 20px 0 22px', background: '#c9922c', color: '#fff', border: 'none', borderRadius: p.onSchedule ? (p.isMobile ? '24px 0 0 24px' : '20px 0 0 20px') : (p.isMobile ? 24 : 20), fontSize: 15, fontWeight: 700, cursor: p.sending ? 'default' : 'pointer', opacity: p.sending ? 0.7 : 1, fontFamily: "'DM Sans',sans-serif" }}>
+                  <button type="button" onClick={() => void trySend('click')} disabled={p.sending || checking || !!hold} title={hold ? 'Answer the note above first' : 'Send (⌘/Ctrl+Enter)'}
+                    style={{ minWidth: p.isMobile ? 0 : 92, flex: p.isMobile ? 1 : undefined, height: p.isMobile ? 48 : 40, padding: '0 20px 0 22px', background: '#c9922c', color: '#fff', border: 'none', borderRadius: p.onSchedule ? (p.isMobile ? '24px 0 0 24px' : '20px 0 0 20px') : (p.isMobile ? 24 : 20), fontSize: 15, fontWeight: 700, cursor: p.sending || hold ? 'default' : 'pointer', opacity: hold ? 0.45 : p.sending ? 0.7 : 1, fontFamily: "'DM Sans',sans-serif" }}>
                     {p.sending ? 'Sending…' : checking ? 'Checking…' : (p.sendLabel ?? 'Send')}
                   </button>
                   {(p.onSchedule || p.draftKey) && (
-                    <button type="button" onClick={() => setSchedOpen(v => !v)} aria-haspopup="menu" aria-expanded={schedOpen} aria-label="More send options" title="Send later · Save draft (⌘/Ctrl+Shift+L)"
-                      style={{ width: p.isMobile ? 44 : 34, height: p.isMobile ? 48 : 40, background: '#c9922c', color: '#fff', border: 'none', borderLeft: '1px solid rgba(255,255,255,.4)', borderRadius: p.isMobile ? '0 24px 24px 0' : '0 20px 20px 0', fontSize: 11, cursor: 'pointer', flexShrink: 0 }}>▾</button>
+                    <button type="button" onClick={() => setSchedOpen(v => !v)} disabled={!!hold} aria-haspopup="menu" aria-expanded={schedOpen} aria-label="More send options" title="Send later · Save draft (⌘/Ctrl+Shift+L)"
+                      style={{ opacity: hold ? 0.45 : 1, width: p.isMobile ? 44 : 34, height: p.isMobile ? 48 : 40, background: '#c9922c', color: '#fff', border: 'none', borderLeft: '1px solid rgba(255,255,255,.4)', borderRadius: p.isMobile ? '0 24px 24px 0' : '0 20px 20px 0', fontSize: 11, cursor: 'pointer', flexShrink: 0 }}>▾</button>
                   )}
                   {schedOpen && (
                     <>
@@ -898,7 +1163,7 @@ export default function EmailComposer(p: EmailComposerProps) {
                   )}
                 </div>
                 {!p.isMobile && <div ref={setSlotEl} style={{ display: 'flex', alignItems: 'center', gap: 2, minWidth: 0 }} />}
-                {!p.isMobile && <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--k-9ca3af)', whiteSpace: 'nowrap' }}>{draftNote || '⌘↵ to send'}</span>}
+                {!p.isMobile && <span data-draft-note title={peers.length > 0 ? 'This draft is open in another window of this browser too. Whichever window saves second is asked which version to keep.' : undefined} style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--k-9ca3af)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{peers.length > 0 ? `${ALSO_OPEN} · ` : ''}{draftNote || '⌘↵ to send'}</span>}
                 <button type="button" onClick={discard} aria-label="Discard draft" title="Discard draft"
                   style={{ width: p.isMobile ? 48 : 36, height: p.isMobile ? 48 : 36, flexShrink: 0, background: 'none', color: 'var(--k-6b7280)', border: 'none', borderRadius: 24, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
                   <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.6 9.2c0 .5.4.8.9.8h5c.5 0 .9-.3.9-.8L12 4M6.8 6.5v5M9.2 6.5v5" /></svg>

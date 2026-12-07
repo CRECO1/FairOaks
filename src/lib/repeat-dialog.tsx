@@ -98,6 +98,25 @@ export async function checkRepeat(accessToken: string | undefined, msg: { to: st
   } catch { return null; } finally { clearTimeout(timer); }
 }
 
-/** What a host's send function returns when the server refused because of a repeat (instead of showing "Send failed"). */
-export type SendOpts = { confirmRepeat?: string };
-export type SendResult = { repeat?: RepeatInfo } | void;
+/**
+ * The server would not send (or schedule) because of the saved draft the email was written in: another window already sent it, is
+ * sending it, changed it or discarded it (lib/draft-guard-server.ts claimForSend). The email window turns this into its note with the choices.
+ */
+export type DraftRefusal = { code: 'DRAFT_CHANGED' | 'DRAFT_GONE' | 'DRAFT_SENT' | 'DRAFT_SENDING' | 'DRAFT_UNKNOWN'; error?: string; at?: string; how?: string; rev?: number };
+/** Reads that refusal out of a send or schedule response, or null when the response is about something else. */
+export function draftRefusal(json: unknown): DraftRefusal | null {
+  const j = json as { code?: unknown; error?: unknown; at?: unknown; how?: unknown; rev?: unknown } | null;
+  if (!j || typeof j.code !== 'string' || !['DRAFT_CHANGED', 'DRAFT_GONE', 'DRAFT_SENT', 'DRAFT_SENDING', 'DRAFT_UNKNOWN'].includes(j.code)) return null;
+  return { code: j.code as DraftRefusal['code'], error: typeof j.error === 'string' ? j.error : undefined, at: typeof j.at === 'string' ? j.at : undefined, how: typeof j.how === 'string' ? j.how : undefined, rev: typeof j.rev === 'number' ? j.rev : undefined };
+}
+
+/**
+ * What the email window hands its host when it sends: `confirmRepeat` = the person answered the repeat warning with "Send again";
+ * `draft` = the saved draft this email was written in and the version of it the window holds. The host passes both on in the request
+ * (as confirmRepeat, draftKey, draftRev). What it hands back: { repeat } or { draft } when the server refused for that reason (and the
+ * host shows no "Send failed"), nothing otherwise.
+ */
+export type SendOpts = { confirmRepeat?: string; draft?: { key: string; rev: number } };
+export type SendResult = { repeat?: RepeatInfo; draft?: DraftRefusal } | void;
+/** The two request fields for `opts.draft`, to spread into a send or schedule request. */
+export const draftFields = (opts?: SendOpts): { draftKey?: string; draftRev?: number } => (opts?.draft ? { draftKey: opts.draft.key, draftRev: opts.draft.rev } : {});

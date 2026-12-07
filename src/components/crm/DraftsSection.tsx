@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { listDrafts, deleteDraft, saveDraft, syncDrafts, onDraftsChanged, draftsServerReady, type EmailDraft } from '@/lib/email-drafts';
+import { listDrafts, deleteDraft, saveDraft, syncDrafts, onDraftsChanged, draftsServerReady, draftHold, type EmailDraft } from '@/lib/email-drafts';
+import { holdLabel, holdText } from '@/lib/draft-hold';
 import { confirmDialog } from '@/lib/confirm-dialog';
 import { MessageFrame } from './MessageFrame';
 import { withBodyStyle, withSignature } from '@/lib/agent-signature';
@@ -226,6 +227,9 @@ export default function DraftsSection({ isMobile, onResume, nameFor, onEditGmail
             // (A draft with nobody to send it to still opens in the composer — add the recipient there; the 👁 button previews it.)
             const open = () => (isG ? void editGmail(it.g) : onResume(it.d));
             const previewing = !isG && previewKey === it.d.key;
+            // This copy is out of step with what is stored (changed, sent or discarded somewhere else): say so; opening it gives the choices.
+            const note = isG ? null : draftHold(it.d.key);
+            const noteTip = note ? `${holdText(note)} Open the draft to choose what to do.` : '';
             const gLink = isG ? `https://mail.google.com/mail/${gm.account ? `?authuser=${encodeURIComponent(gm.account)}` : ''}#drafts?compose=${it.g.messageId}` : '';
             if (wide) {
               const focused = focusKey === it.key;
@@ -260,7 +264,8 @@ export default function DraftsSection({ isMobile, onResume, nameFor, onEditGmail
                       </div>
                       <div style={{ fontSize: 13.5, marginTop: 2, color: 'var(--k-374151)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         <strong style={{ fontWeight: 600 }}>{subject || '(no subject)'}</strong>
-                        {snippet ? <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet.slice(0, 140)}</span> : !files.length ? <span style={{ color: '#dc2626' }}> — no text yet</span> : null}
+                        {note ? <span title={noteTip} style={{ color: 'var(--k-b45309)', fontWeight: 600 }}> — ⚠{'\uFE0E'} {holdLabel(note)}</span>
+                          : snippet ? <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet.slice(0, 140)}</span> : !files.length ? <span style={{ color: '#dc2626' }}> — no text yet</span> : null}
                       </div>
                     </div>
                     <div className="dr-acts" onClick={e => e.stopPropagation()} style={{ position: 'absolute', right: 8, top: 6, gap: 2, padding: 2, background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 8, boxShadow: '0 1px 4px rgba(0,0,0,.08)' }}>
@@ -298,6 +303,7 @@ export default function DraftsSection({ isMobile, onResume, nameFor, onEditGmail
                       {snippet && <span style={{ color: 'var(--k-9ca3af)' }}> — {snippet.slice(0, 140)}</span>}
                     </div>
                     <div style={{ marginTop: 5, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      {note && <span title={noteTip} style={pill('var(--k-fdf6e8)', 'var(--k-92400e)', 'var(--k-fde68a)')}>⚠{'\uFE0E'} {holdLabel(note)}</span>}
                       {isG
                         ? <span title="Saved in your Gmail" style={pill('var(--k-f3f4f6)', 'var(--k-374151)', 'var(--k-e5e7eb)')}>✉ Gmail</span>
                         : <span style={pill('var(--k-f3f4f6)', 'var(--k-6b7280)')}>{kind}{it.d.context.label ? ` · ${it.d.context.label}` : ''}</span>}
@@ -421,6 +427,7 @@ export default function DraftsSection({ isMobile, onResume, nameFor, onEditGmail
     if (focus.src === 'crm') {
       const d = focus.d, t = recips(focus);
       const kindText = d.context.kind === 'deal' ? '💼 Deal' : d.context.kind === 'contact' ? '👤 Contact' : '✉ New message';
+      const held = draftHold(d.key);
       return (
         <div style={card}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
@@ -431,6 +438,7 @@ export default function DraftsSection({ isMobile, onResume, nameFor, onEditGmail
             </div>
           </div>
           <div style={{ fontSize: 12.5, color: 'var(--k-9ca3af)', margin: '6px 0 14px' }}>Saved {ago(focus.at)} · {kindText}{d.context.label ? ` · ${d.context.label}` : ''}{isReplyCrm(d) ? ' · ↩ Reply' : ''}</div>
+          {held && <div role="status" style={{ margin: '0 0 14px', padding: '9px 12px', borderRadius: 9, fontSize: 13.5, lineHeight: 1.45, background: 'var(--k-fdf6e8)', color: 'var(--k-92400e)', border: '1px solid var(--k-fde68a)' }}>{holdText(held)} Press Edit &amp; send to choose what to do with this copy.</div>}
           {row('To', t.length ? t.map(x => x.name ? `${x.name} <${x.email}>` : x.email).join(', ') : <span style={{ color: '#b45309' }}>nobody yet. Add the contact’s email on their card, then open this draft there to send.</span>)}
           {d.cc && row('Cc', d.cc)}
           {bodyBox(plain(d.bodyHtml) ? <MessageFrame html={withBodyStyle(withSignature(d.bodyHtml, signature))} /> : <span style={{ color: '#9ca3af', fontSize: 14 }}>No text yet</span>)}

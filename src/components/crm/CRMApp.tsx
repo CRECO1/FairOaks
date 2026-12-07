@@ -37,7 +37,7 @@ import { friendlyTitle } from '@/lib/esign-title';
 import { parseAddressList, emailDisplayName, nameBook, threadPeople, snippetOf, bareEmail, isRealName, personLabel } from '@/lib/email-display';
 import { htmlToText } from '@/lib/html-text';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
-import { checkRepeat, repeatDialog, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
+import { checkRepeat, draftFields, draftRefusal, repeatDialog, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import { setDraftAuth, syncDrafts, onDraftsChanged, listDrafts, type EmailDraft } from '@/lib/email-drafts';
 import dynamic from 'next/dynamic';
@@ -5132,7 +5132,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
           reader.readAsDataURL(file);
         }))
       );
-      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, clientId: client.id, to: [client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams };
+      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, clientId: client.id, to: [client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams, ...draftFields(opts) };
       const res = await fetch(schedule ? '/api/crm/scheduled-emails' : '/api/gmail/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session!.access_token}` },
@@ -5140,6 +5140,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       });
       const json = await res.json();
       if (res.status === 409 && json.repeat) { setComposeSending(false); return { repeat: json.repeat }; } // these people already got it: the composer asks "Send again?"
+      { const refused = draftRefusal(json); if (refused) { setComposeSending(false); return { draft: refused }; } } // another window already sent or changed this draft: the composer shows the choice
       if (!res.ok) { showToast('Send failed: ' + (json.error ?? res.status)); }
       else {
         showToast(schedule ? `Scheduled for ${schedule.label} — see it under Emails → Drafts` : json.followUp?.due ? `Email sent · reminder set for ${json.followUp.label}` : 'Email sent');
@@ -5366,7 +5367,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         }))
       );
 
-      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, dealId: deal.id, to: [deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: deal.assigned_agent_ids ?? [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams };
+      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, dealId: deal.id, to: [deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: deal.assigned_agent_ids ?? [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams, ...draftFields(opts) };
       const res = await fetch(schedule ? '/api/crm/scheduled-emails' : '/api/gmail/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session!.access_token}` },
@@ -5375,6 +5376,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       let j: any = {};
       try { j = await res.json(); } catch {}
       if (res.status === 409 && j.repeat) return { repeat: j.repeat }; // these people already got it: the composer asks "Send again?"
+      { const refused = draftRefusal(j); if (refused) return { draft: refused }; } // another window already sent or changed this draft: the composer shows the choice
       if (!res.ok) {
         showToast('Send failed: ' + (j.error || `HTTP ${res.status}`));
       } else {

@@ -12,6 +12,7 @@ import { chicagoToday } from '@/lib/chicago-time';
 import { attachmentParam, encodeHeader, formatAddress, plainAddress, stripLineBreaks } from '@/lib/mime-header';
 import { plainAddr, pickPriorCopy, type Prior, type RepeatInfo } from '@/lib/send-threading';
 import { findRepeat, repeatAnswer } from '@/lib/send-repeat';
+import { claimForSend, finishClaim, releaseClaim, type Claim } from '@/lib/draft-guard-server';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
@@ -170,7 +171,11 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
     if (!presetCtx && !(await userRateLimit('gmail-send', ctx.userId, 150, '1 h')).success) return NextResponse.json({ error: 'Too many emails this hour. Try again later.' }, { status: 429 });
     const caller = { id: ctx.userId };
 
-    const { userId, dealId, clientId: clientIdIn, to: toRaw, cc: ccRaw, bcc: bccRaw, toName, resolveClient, individual: individualRaw, subject, body, agentName, ccAgentIds, threadId: threadIdRaw, inReplyTo: inReplyToRaw, attachments, crmAttachments, followUpDays: followUpRaw, confirmRepeat } = await req.json();
+    const { userId, dealId, clientId: clientIdIn, to: toRaw, cc: ccRaw, bcc: bccRaw, toName, resolveClient, individual: individualRaw, subject, body, agentName, ccAgentIds, threadId: threadIdRaw, inReplyTo: inReplyToRaw, attachments, crmAttachments, followUpDays: followUpRaw, confirmRepeat, draftKey: draftKeyRaw, draftRev: draftRevRaw } = await req.json();
+    // The saved draft this email was written in, and which version of it (the email window sends both). Used only to make sure the
+    // same version cannot go out twice and to remove the draft once it has gone: see the claim just before the send.
+    const draftKey = typeof draftKeyRaw === 'string' && draftKeyRaw.length > 0 && draftKeyRaw.length <= 200 ? draftKeyRaw : null;
+    const draftRev = typeof draftRevRaw === 'number' && Number.isSafeInteger(draftRevRaw) && draftRevRaw > 0 ? draftRevRaw : null;
     let clientId: string | undefined = clientIdIn;
     // One group email: any number of To and Cc people on the same message, so everyone
     // sees the thread and can reply-all. Per-person open tracking isn't possible then —
@@ -369,6 +374,7 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
         sendRes = await postSend();
       }
       const sendData = await sendRes.json();
+      if (sendRes.ok) wentOut++;   // from here on this email exists in the recipient's inbox, whatever happens to the bookkeeping below
       if (sendRes.ok && sendBody.threadId && sendData.threadId && sendData.threadId !== sendBody.threadId) {
         console.warn('[gmail/send] Gmail started a new thread instead of joining the requested one', { requested: sendBody.threadId, got: sendData.threadId, auto: th.auto });
       }
@@ -465,6 +471,22 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
       const pr = priors.get(plainAddr(addr));
       return pr ? { threadId: pr.threadId, inReplyTo: pr.rfcId, refIds: [pr.rfcId], auto: true } : undefined;
     };
+    // Draft guard: mark this exact version of the draft as "being sent" before anything goes. Only one sender can hold that mark, so a
+    // second window showing the same draft cannot send it too, and a window whose copy is out of date is told so instead of sending
+    // old wording. Nothing between here and the send below may return early.
+    let claim: Claim | null = null;
+    let wentOut = 0;
+    if (draftKey && draftRev !== null) {
+      let c: Awaited<ReturnType<typeof claimForSend>>;
+      try { c = await claimForSend(adminClient(), userId, draftKey, draftRev); }
+      catch (e) {
+        // Unlike the repeat check above, this one fails closed: if the draft's state cannot be read, nothing has been sent yet and trying again is free.
+        console.error('[gmail/send] draft claim failed, not sending:', e instanceof Error ? e.message : e);
+        return NextResponse.json({ error: 'Could not check this draft just now, so nothing was sent. Try again in a moment.' }, { status: 503 });
+      }
+      if (!c.ok) return NextResponse.json({ error: c.error, code: c.code, at: c.at, how: c.how, rev: c.rev }, { status: 409 });
+      claim = c.claim;
+    }
     let emailId: string | undefined;
     try {
       if (individual) {
@@ -479,8 +501,13 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Gmail send failed';
-      return NextResponse.json({ error: msg }, { status: 500 });
+      // Nothing went: the draft is handed back so it can be tried again. Something did go (one of several separate copies, or the email
+      // itself with only its filing failing): the draft counts as sent, so no window can send it again without being told.
+      if (claim) { if (wentOut === 0) await releaseClaim(adminClient(), claim); else await finishClaim(adminClient(), claim, 'sent'); }
+      return NextResponse.json({ error: wentOut ? `${msg}. Part of this email already went out: check your Sent folder before sending it again.` : msg, ...(wentOut ? { code: 'DRAFT_UNKNOWN', at: new Date().toISOString() } : {}) }, { status: 500 });
     }
+    // It is out. Settle the draft first, before any of the bookkeeping below can fail.
+    if (claim) await finishClaim(adminClient(), claim, 'sent');
 
     // "Send again" on a repeat warning is on the audited trail: who, how many people, which earlier email. Never the text.
     if (overridden) {
@@ -548,7 +575,7 @@ export async function handleSend(req: Request, presetCtx?: CrmContext | null) {
     }
 
     if (uploadPaths.length) await adminClient().storage.from(EMAIL_ATTACH_BUCKET).remove(uploadPaths).catch(() => {});
-    return NextResponse.json({ success: true, emailId, clientId, followUp, copies: individual ? everyone.length : 1 });
+    return NextResponse.json({ success: true, emailId, clientId, followUp, copies: individual ? everyone.length : 1, ...(claim ? { draftSent: { key: claim.key, rev: claim.rev } } : {}) });
   } catch (err) {
     console.error('Gmail send error:', err);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
