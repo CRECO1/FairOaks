@@ -2374,9 +2374,11 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   useEffect(() => {
     if (!session?.user.id) return;
     let stopped = false;
-    const tick = async () => {
+    const tick = async (onTimer = false) => {
       if (stopped || document.visibilityState === 'hidden') return;
-      const r = await checkInSession(tokenRef.current);
+      // The timer is its own pacing, so its check-in is never skipped as "too soon": a browser may fire a repeating timer a few
+      // milliseconds under five minutes after the last one, and a skipped turn would mean ten minutes between check-ins.
+      const r = await checkInSession(tokenRef.current, onTimer);
       if (stopped || r === 'ok' || r === 'skipped') return;
       if (r === 'ended' && !(await confirmEnded(() => supabase.auth.getUser()))) return;
       if (r === 'paused') leaveSignInNote('This login is paused. Ask the account owner to turn it back on.');
@@ -2386,7 +2388,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     const wake = () => { void tick(); };
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
-    const timer = setInterval(wake, CHECKIN_EVERY_MS);
+    const timer = setInterval(() => { void tick(true); }, CHECKIN_EVERY_MS);
     return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake); };
   }, [session?.user.id]);
 
