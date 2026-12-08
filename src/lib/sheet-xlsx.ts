@@ -71,6 +71,7 @@ export async function sheetToXlsxBuffer(ydoc: Y.Doc, tabs: TabInfo[], gridOf: (t
     // inside a merged range only the top-left cell carries text and look (like Excel's own files)
     const slave = new Set<string>();
     for (const m of merges) if (m.tab === t.id) for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) slave.add(`${r}:${c}`);
+    const drops: { r: number; c: number; drop: NonNullable<ReturnType<typeof listValidation>> }[] = [];
     for (let r = 0; r < maxR; r++) {
       const row = ws.getRow(r + 1);
       const h = Number(ext.get(`${t.id}|rh|${r}`));
@@ -84,7 +85,7 @@ export async function sheetToXlsxBuffer(ydoc: Y.Doc, tabs: TabInfo[], gridOf: (t
         try { drop = listValidation(JSON.parse(vm.get(`${t.id}|${r}:${c}`) ?? 'null') as ValidRule | null); } catch { /* unreadable rule: no dropdown */ }
         if (v === '' && !Object.keys(f).length && !isB && !drop) continue;
         const cell = row.getCell(c + 1);
-        if (drop) cell.dataValidation = drop;
+        if (drop) drops.push({ r, c, drop });
         if (v !== '') { const dt = f.xf && isDateFmt(f.xf) ? toDate(v) : null; cell.value = dt ?? (numeric(v) ? Number(v.replace(/[$,]/g, '')) : v); }
         if (f.xf) cell.numFmt = f.xf;
         const bg = argb(f.bg), fg = argb(f.fg);
@@ -94,6 +95,14 @@ export async function sheetToXlsxBuffer(ydoc: Y.Doc, tabs: TabInfo[], gridOf: (t
         if (f.al || f.wr || f.va) cell.alignment = { horizontal: f.al === 'c' ? 'center' : f.al === 'r' ? 'right' : f.al === 'l' ? 'left' : undefined, vertical: f.va === 't' ? 'top' : f.va === 'b' ? 'bottom' : f.va === 'm' ? 'middle' : undefined, wrapText: f.wr ? true : undefined };
         if (f.bd) { const thin = { style: 'thin' as const, color: { argb: argb(f.bdc) ?? 'FF9CA3AF' } }; cell.border = { left: f.bd.includes('l') ? thin : undefined, right: f.bd.includes('r') ? thin : undefined, top: f.bd.includes('t') ? thin : undefined, bottom: f.bd.includes('b') ? thin : undefined }; }
       }
+    }
+    // Dropdowns go in as whole column runs: left to itself exceljs sorts "B10" before "B9" and writes overlapping ranges.
+    const dv = (ws as unknown as { dataValidations: { add(ref: string, v: object): void } }).dataValidations;
+    drops.sort((a, b) => a.c - b.c || a.r - b.r);
+    for (let i = 0, j = 0; i < drops.length; i = j) {
+      const first = drops[i], same = JSON.stringify(first.drop);
+      for (j = i + 1; j < drops.length && drops[j].c === first.c && drops[j].r === first.r + (j - i) && JSON.stringify(drops[j].drop) === same; j++);
+      dv.add(j - i > 1 ? `${addr(first.r, first.c)}:${addr(drops[j - 1].r, first.c)}` : addr(first.r, first.c), first.drop);
     }
     for (let c = 0; c < maxC; c++) { const w = Number(cols.get(String(c))); ws.getColumn(c + 1).width = Math.max(4, Math.round(((w > 0 ? w : DEF_W) - 5) / 7 * 100) / 100); }
     for (const m of merges) if (m.tab === t.id && m.r2 < maxR && m.c2 < maxC) ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1);
