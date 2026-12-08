@@ -1,8 +1,8 @@
 import type * as Y from 'yjs';
-import { cellKey, extMap, fmtMap, mergeList, tBold, tCols, type CellFmt, type MergeRange, type TabInfo } from '@/lib/drive-sheet';
+import { addr, cellKey, condRules, extMap, fmtMap, mergeList, tBold, tCols, validMap, type CellFmt, type CondRule, type MergeRange, type TabInfo, type ValidRule } from '@/lib/drive-sheet';
 
 // "Download as Excel" for a My Drive sheet that KEEPS how it looks: fills, font colour / bold / italic / size, alignment, wrap, borders,
-// column widths, row heights, merged ranges and frozen rows. The cell text is whatever the sheet shows (formulas already worked out).
+// column widths, row heights, merged ranges, frozen rows, dropdowns and conditional-format colours. The cell text is whatever the sheet shows (formulas already worked out).
 // exceljs is loaded on demand, so this works in the browser (unsaved edits included) and in a script.
 
 const DEF_W = 120;
@@ -21,11 +21,39 @@ const toDate = (v: string): Date | null => {
 };
 const numeric = (v: string) => v !== '' && !Number.isNaN(Number(v.replace(/,/g, ''))) && !/^0\d/.test(v);
 
+const quoted = (s: string) => `"${s.replace(/"/g, '""')}"`;
+/** A sheet dropdown as Excel's list validation, or null when Excel cannot hold it (a comma or quote in a choice, or over 255 characters). */
+const listValidation = (rule: ValidRule | null) => {
+  if (!rule || rule.t !== 'list') return null;
+  let formula: string;
+  if (rule.src) {
+    const m = /^(?:'?(.+?)'?!)?(\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+)$/i.exec(rule.src.trim());
+    if (!m) return null;
+    const range = m[2].replace(/\$/g, '').replace(/([A-Z]+)(\d+)/gi, '$$$1$$$2');
+    formula = m[1] ? `'${m[1].replace(/'/g, "''")}'!${range}` : range;
+  } else {
+    const opts = rule.o ?? [];
+    if (!opts.length || opts.some(o => /[,"]/.test(o)) || opts.join(',').length > 255) return null;
+    formula = `"${opts.join(',')}"`;
+  }
+  return { type: 'list' as const, allowBlank: true, formulae: [formula], showErrorMessage: !rule.warn };
+};
+/** The same test as condMatch, written as an Excel formula about the range's top-left cell. */
+const condFormula = (rule: CondRule): string => {
+  const at = addr(rule.r1, rule.c1);
+  if (rule.op === 'empty') return `LEN(${at})=0`;
+  if (rule.op === 'notempty') return `LEN(${at})>0`;
+  if (rule.op === 'contains') return `ISNUMBER(SEARCH(${quoted(rule.val.replace(/[~*?]/g, '~$&'))},${at}))`;
+  const op = { gt: '>', lt: '<', ge: '>=', le: '<=', eq: '=', ne: '<>' }[rule.op];
+  const val = rule.val.trim() !== '' && !Number.isNaN(Number(rule.val)) ? String(Number(rule.val)) : quoted(rule.val);
+  return `AND(LEN(${at})>0,${at}${op}${val})`;
+};
+
 export async function sheetToXlsxBuffer(ydoc: Y.Doc, tabs: TabInfo[], gridOf: (t: TabInfo) => string[][]): Promise<ArrayBuffer> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
   const merges = mergeList(ydoc).toArray().map(x => { try { return JSON.parse(x) as MergeRange; } catch { return null; } }).filter((x): x is MergeRange => !!x);
-  const ext = extMap(ydoc), fm = fmtMap(ydoc);
+  const ext = extMap(ydoc), fm = fmtMap(ydoc), vm = validMap(ydoc);
   const used = new Set<string>();
   for (const t of tabs) {
     let name = t.name.slice(0, 31).replace(/[\\/?*[\]:]/g, ' ').trim() || 'Sheet';
@@ -52,8 +80,11 @@ export async function sheetToXlsxBuffer(ydoc: Y.Doc, tabs: TabInfo[], gridOf: (t
         const v = grid[r]?.[c] ?? '';
         const f = fmtOf(r, c);
         const isB = !!bold.get(cellKey(r, c));
-        if (v === '' && !Object.keys(f).length && !isB) continue;
+        let drop: ReturnType<typeof listValidation> = null;
+        try { drop = listValidation(JSON.parse(vm.get(`${t.id}|${r}:${c}`) ?? 'null') as ValidRule | null); } catch { /* unreadable rule: no dropdown */ }
+        if (v === '' && !Object.keys(f).length && !isB && !drop) continue;
         const cell = row.getCell(c + 1);
+        if (drop) cell.dataValidation = drop;
         if (v !== '') { const dt = f.xf && isDateFmt(f.xf) ? toDate(v) : null; cell.value = dt ?? (numeric(v) ? Number(v.replace(/[$,]/g, '')) : v); }
         if (f.xf) cell.numFmt = f.xf;
         const bg = argb(f.bg), fg = argb(f.fg);
@@ -67,6 +98,18 @@ export async function sheetToXlsxBuffer(ydoc: Y.Doc, tabs: TabInfo[], gridOf: (t
     for (let c = 0; c < maxC; c++) { const w = Number(cols.get(String(c))); ws.getColumn(c + 1).width = Math.max(4, Math.round(((w > 0 ? w : DEF_W) - 5) / 7 * 100) / 100); }
     for (const m of merges) if (m.tab === t.id && m.r2 < maxR && m.c2 < maxC) ws.mergeCells(m.r1 + 1, m.c1 + 1, m.r2 + 1, m.c2 + 1);
     try { const pg = JSON.parse(ext.get(`${t.id}|page`) ?? 'null'); if (pg) ws.pageSetup = { ...ws.pageSetup, ...Object.fromEntries(Object.entries(pg).filter(([, v]) => v !== undefined && v !== null)) }; } catch { /* default print setup */ }
+    // In the editor a later rule wins; in Excel the lowest priority number does.
+    const rules = condRules(ydoc, t.id);
+    rules.forEach((rule, i) => {
+      const bg = argb(rule.bg), fg = argb(rule.fg);
+      ws.addConditionalFormatting({
+        ref: `${addr(rule.r1, rule.c1)}:${addr(rule.r2, rule.c2)}`,
+        rules: [{ type: 'expression', priority: rules.length - i, formulae: [condFormula(rule)], style: {
+          ...(bg ? { fill: { type: 'pattern' as const, pattern: 'solid' as const, bgColor: { argb: bg } } } : {}),
+          ...(fg || rule.b ? { font: { color: fg ? { argb: fg } : undefined, bold: rule.b ? true : undefined } } : {}),
+        } }],
+      });
+    });
     const frozen = Number(t.map.get('frozen')) || 0;
     if (frozen > 0) ws.views = [{ state: 'frozen', ySplit: frozen }];
   }
