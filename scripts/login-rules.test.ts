@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {
   CHECKIN_GRACE_MIN, PASSWORD_MIN, UNUSED_DAYS, daysSince, deviceLabel, deviceNews, isBrowser, isDeviceCookie, isUuid, latestTime, loginActionProblem,
-  noticeWords, isPlainRefusal, passwordProblem, sessionIdFromToken, signInNotice, usageFlag, type LoginAction, type SignInRow,
+  noticeWords, isPlainRefusal, noProfileVerdict, passwordProblem, sessionIdFromToken, signInNotice, usageFlag, type LoginAction, type SignInRow,
 } from '../src/lib/login-rules';
 
 let n = 0;
@@ -143,6 +143,22 @@ eq(isPlainRefusal(200), false, 'a good answer');
 eq(isPlainRefusal(undefined), false, 'no status');
 eq(isPlainRefusal(null), false, 'null');
 eq(isPlainRefusal('401'), false, 'text is not a status');
+
+// No profile row came back: a first login, or a browser the database has cut off?
+{
+  const NOW = Date.parse('2026-12-08T15:00:00Z');
+  eq(noProfileVerdict({ user: { banned_until: null }, error: null }, NOW), 'first_login', 'the sign-in is fine: a real first login');
+  eq(noProfileVerdict({ user: {}, error: null }, NOW), 'first_login', 'no pause field at all: a real first login');
+  eq(noProfileVerdict({ user: { banned_until: '2026-12-08T14:00:00Z' }, error: null }, NOW), 'first_login', 'a pause that has run out is not a pause');
+  eq(noProfileVerdict({ user: { banned_until: '2126-11-14T00:00:00Z' }, error: null }, NOW), 'paused', 'a paused login is not a first login');
+  eq(noProfileVerdict({ user: { banned_until: 'nonsense' }, error: null }, NOW), 'first_login', 'an unreadable pause date is not a pause');
+  for (const st of [400, 401, 403, 404]) eq(noProfileVerdict({ user: null, error: { status: st } }, NOW), 'ended', `${st} from the sign-in system: the sign-in is over`);
+  for (const st of [0, 408, 429, 500, 503]) eq(noProfileVerdict({ user: null, error: { status: st } }, NOW), 'unsure', `${st}: no clear answer, so nothing is created and nobody is signed out`);
+  eq(noProfileVerdict({ user: null, error: {} }, NOW), 'unsure', 'an error with no status');
+  eq(noProfileVerdict({ user: null, error: null }, NOW), 'unsure', 'no user and no error');
+  eq(noProfileVerdict({ user: undefined, error: undefined }, NOW), 'unsure', 'nothing at all');
+  eq(noProfileVerdict({ user: { banned_until: '2126-11-14T00:00:00Z' }, error: { status: 403 } }, NOW), 'ended', 'a refusal wins over whatever else came back');
+}
 eq(sessionIdFromToken(null), null, 'nothing');
 eq(sessionIdFromToken(`x.${Buffer.from('[1,2]').toString('base64url')}.y`), null, 'a payload that is not an object');
 ok(isUuid(SID) && !isUuid('3f0c2a44') && !isUuid(null) && !isUuid(`${SID} or 1=1`), 'only a whole id counts as an id');

@@ -214,6 +214,9 @@ $$;
 
 commit;
 
+-- Tell the API layer about the new table and functions straight away (it also notices by itself).
+notify pgrst, 'reload schema';
+
 -- ── To undo ──────────────────────────────────────────────────────────────────
 -- The CRM goes back to recording nothing, quietly; nobody is signed out. The sign-in history in the table is lost.
 --

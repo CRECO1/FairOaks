@@ -12,6 +12,9 @@
  * is OFF: the watch runs silently first. When it is on, the person and the account owner each get one short email, once.
  * A notice noted while the emails were off is never emailed later.
  *
+ * It also asks the cut-off rule's own health check (supabase/login-cutoff-2026-12.sql; independent of the record) and reports a
+ * problem with it as a failed run, so a rule that has quietly stopped working shows on System health within the hour.
+ *
  * Until the database step has been run there is nothing to read and this answers { ready: false }.
  * ?dry=1 works everything out and writes and sends nothing. Secured with CRON_SECRET.
  */
@@ -20,7 +23,7 @@ import { safeEqual } from '@/lib/secret-compare';
 import { adminClient } from '@/lib/supabase-admin';
 import { withJobLog } from '@/lib/cron-log';
 import { deviceLabel, noticeWords, signInNotice, type SignInNotice } from '@/lib/login-rules';
-import { LOGIN_NOTICES_ON, RECORD, listAuthSessions, notReady } from '@/lib/login-sessions';
+import { LOGIN_NOTICES_ON, RECORD, listAuthSessions, loginGateState, notReady } from '@/lib/login-sessions';
 import { centralStamp, sendAccountNotice } from '@/lib/account-notice';
 
 export const dynamic = 'force-dynamic';
@@ -43,18 +46,19 @@ async function run(req: NextRequest) {
   const db = adminClient();
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
+  const gate = await loginGateState(db);   // read-only: runs on a dry run too
 
   // The record FIRST, the live list SECOND. A sign-in that begins between the two reads is then "live, not recorded yet" (it is
   // written down below, harmlessly), never "recorded, not live" (which would wrongly mark a brand-new sign-in as ended).
   const { data: recorded, error } = await db.from(RECORD).select(COLS)
     .or(`ended_at.is.null,signed_in_at.gte.${new Date(nowMs - LOOK_BACK_MS).toISOString()}`).limit(5000);
   if (error) {
-    if (notReady(error)) return NextResponse.json({ ok: true, ready: false });
-    return NextResponse.json({ ok: false, error: `Could not read the sign-in record: ${error.message}` }, { status: 500 });
+    if (notReady(error)) return NextResponse.json({ ok: true, ready: false, ...gate });
+    return NextResponse.json({ ok: false, error: `Could not read the sign-in record: ${error.message}`, ...gate }, { status: 500 });
   }
   const live = await listAuthSessions(db);
-  if (!live.ready) return NextResponse.json({ ok: true, ready: false });
-  if ('error' in live) return NextResponse.json({ ok: false, error: `Could not read the open sign-ins: ${live.error}` }, { status: 500 });
+  if (!live.ready) return NextResponse.json({ ok: true, ready: false, ...gate });
+  if ('error' in live) return NextResponse.json({ ok: false, error: `Could not read the open sign-ins: ${live.error}`, ...gate }, { status: 500 });
 
   const rows = new Map((recorded ?? []).map(r => [r.session_id as string, r as Row]));
   const liveById = new Map(live.sessions.map(s => [s.session_id, s]));
@@ -105,7 +109,7 @@ async function run(req: NextRequest) {
 
   const body = {
     ok: problems.length === 0, ready: true, dry,
-    live: live.sessions.length, added: fresh.length, ended: gone.length, noticed: due.length, emailed, notices_on: LOGIN_NOTICES_ON,
+    live: live.sessions.length, added: fresh.length, ended: gone.length, noticed: due.length, emailed, notices_on: LOGIN_NOTICES_ON, ...gate,
     ...(problems.length ? { error: problems.join(' · ').slice(0, 300) } : {}),
   };
   return NextResponse.json(body, { status: problems.length ? 500 : 200 });

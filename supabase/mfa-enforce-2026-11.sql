@@ -1,3 +1,6 @@
+-- DO NOT RE-RUN THIS FILE. Since Nov 9 crm_mfa_ok() answers "yes" (2-step is off), and login-cutoff-2026-12.sql turns that same
+-- function into the cut-off rule for paused / signed-out logins. Re-running this file would replace that rule. Kept for history.
+--
 -- 2-step verification at the database (2026-11-05). APPLIED to production 2026-11-05 (57 policies; every read check unchanged).
 --
 -- The CRM API already refuses a password-only (aal1) token for any login that has a verified authenticator factor. This closes the other

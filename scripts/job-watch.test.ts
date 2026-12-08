@@ -212,6 +212,21 @@ assert.ok(pushText([prob('a', { sentence: 'x'.repeat(600) })], [])!.body.length 
   assert.ok(unsent && !unsent.ok && /could not be sent/.test(unsent.summary), 'emails on but nothing went out: that is a problem');
   const broke = run('login-watch', { ok: false, ready: true, error: 'Could not read the sign-in record: boom' }, { status: 500 });
   assert.ok(broke && !broke.ok && /boom/.test(broke.summary), 'a failed read is a failure');
+
+  // The cut-off rule's health check rides along on every run
+  const off = run('login-watch', { ok: true, ready: false, gate: 'off' });
+  assert.ok(off?.ok && off.summary === 'Waiting for the database step: nothing is recorded yet', 'rule not installed: nothing is said about it, and it is not a problem');
+  const onWaiting = run('login-watch', { ok: true, ready: false, gate: 'ok' });
+  assert.ok(onWaiting?.ok && /nothing is recorded yet · cut-off rule on$/.test(onWaiting.summary), `rule on, record not yet: both are said (${onWaiting?.summary})`);
+  const onQuiet = run('login-watch', { ok: true, ready: true, live: 4, added: 0, ended: 0, noticed: 0, emailed: 0, notices_on: false, gate: 'ok' });
+  assert.ok(onQuiet?.ok && onQuiet.summary === '4 open sign-ins: 0 new, 0 ended · cut-off rule on', `rule on and healthy (${onQuiet?.summary})`);
+  assert.equal(run('login-watch', { ok: true, ready: true, live: 4, added: 0, ended: 0, noticed: 0, emailed: 0, notices_on: false, gate: 'ok' }, { minute: 40 }), null, 'a healthy rule does not make a quiet run noisy');
+  const sick = run('login-watch', { ok: true, ready: true, live: 4, added: 0, ended: 0, noticed: 0, emailed: 0, notices_on: false, gate: 'problem', gate_problem: 'an open sign-in is being refused' }, { minute: 40 });
+  assert.ok(sick && !sick.ok && /cuts off a paused or signed-out login has a problem: an open sign-in is being refused/.test(sick.summary), `a sick rule is a failed run, at any minute (${sick?.summary})`);
+  const sickWaiting = run('login-watch', { ok: true, ready: false, gate: 'problem', gate_problem: 'crm_mfa_ok() no longer asks about the sign-in: it has been replaced' }, { minute: 20 });
+  assert.ok(sickWaiting && !sickWaiting.ok && /has been replaced/.test(sickWaiting.summary), 'and it is reported even while the record is not installed');
+  const both = run('login-watch', { ok: true, ready: true, live: 3, added: 0, ended: 0, noticed: 1, emailed: 0, notices_on: true, gate: 'problem', gate_problem: 'x' }, { minute: 30 });
+  assert.ok(both && !both.ok && /cuts off/.test(both.summary), 'the rule problem is the one reported when two things are wrong');
 }
 
 console.log('job-watch: ok');

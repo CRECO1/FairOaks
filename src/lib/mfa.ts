@@ -26,7 +26,9 @@ export function hasVerifiedFactor(user?: { factors?: FactorLike[] | null } | nul
 
 /** True when this login has a second factor set up but the token was issued without using it. */
 export function needsSecondFactor(user: { factors?: FactorLike[] | null } | null | undefined, token?: string | null): boolean {
-  // 2-step login code is switched OFF (Zack, 2026-11-09: too much friction). To re-enable, set MFA_ENFORCED = true and re-run supabase/mfa-enforce-2026-11.sql.
+  // 2-step login code is switched OFF (Zack, 2026-11-09: too much friction; dropped again 2026-12-07). The database function
+  // crm_mfa_ok() is now the cut-off rule for paused / signed-out logins (supabase/login-cutoff-2026-12.sql): do NOT re-run
+  // supabase/mfa-enforce-2026-11.sql, which would replace it. A 2-step test would have to be ADDED inside that function.
   if (!MFA_ENFORCED) return false;
   return hasVerifiedFactor(user) && jwtAal(token) !== 'aal2';
 }

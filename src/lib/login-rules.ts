@@ -122,6 +122,27 @@ export function isPlainRefusal(status: unknown): boolean {
   return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
+/**
+ * A signed-in browser asked for its own profile and got nothing back. That is a first login ONLY if the sign-in is still good:
+ * the database also answers "nothing" to a pass whose sign-in was ended or whose login is paused (login-cutoff-2026-12.sql).
+ * Given what the sign-in system itself says about the browser's sign-in:
+ *   first_login - the sign-in is fine: this login really has no profile yet
+ *   ended       - the sign-in system plainly refused it
+ *   paused      - the login is paused
+ *   unsure      - no clear answer (offline, busy, down): create nothing, sign nobody out, let the person try again
+ */
+export type NoProfileVerdict = 'first_login' | 'ended' | 'paused' | 'unsure';
+export function noProfileVerdict(
+  who: { user: { banned_until?: string | null } | null | undefined; error: { status?: number } | null | undefined },
+  nowMs: number,
+): NoProfileVerdict {
+  if (who.error) return isPlainRefusal(who.error.status) ? 'ended' : 'unsure';
+  if (!who.user) return 'unsure';
+  const until = Date.parse(String(who.user.banned_until ?? ''));
+  if (Number.isFinite(until) && until > nowMs) return 'paused';
+  return 'first_login';
+}
+
 /** The private cookie that tells one browser from another: 32 random bytes, base64url. Anything else is thrown away and replaced. */
 export const DEVICE_COOKIE = 'crm_device';
 export const isDeviceCookie = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);

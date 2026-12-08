@@ -24,7 +24,22 @@ export function notReady(e: PgErr): boolean {
   if (!e) return false;
   const code = e.code ?? '';
   if (code === '42P01' || code === '42883' || code === 'PGRST205' || code === 'PGRST202') return true;
-  return /could not find the (table|function) /i.test(e.message ?? '') && /crm_login_sessions|crm_auth_sessions|crm_end_login_sessions/.test(e.message ?? '');
+  return /could not find the (table|function) /i.test(e.message ?? '') && /crm_login_sessions|crm_auth_sessions|crm_end_login_sessions|crm_login_gate_check/.test(e.message ?? '');
+}
+
+export type LoginGate = { gate: 'ok' | 'off' } | { gate: 'problem'; gate_problem: string };
+/**
+ * The cut-off rule's own health check (supabase/login-cutoff-2026-12.sql): does the database still refuse a pass whose sign-in
+ * is gone, and still let an open one in? 'off' = that file has not been run. It is independent of the sign-in record.
+ */
+export async function loginGateState(db: SupabaseClient): Promise<LoginGate> {
+  try {
+    const { data, error } = await db.rpc('crm_login_gate_check');
+    if (error) return notReady(error) ? { gate: 'off' } : { gate: 'problem', gate_problem: `its health check could not run: ${error.message}`.slice(0, 220) };
+    return data === 'ok' ? { gate: 'ok' } : { gate: 'problem', gate_problem: String(data ?? 'its health check gave no answer').slice(0, 220) };
+  } catch (e) {
+    return { gate: 'problem', gate_problem: `its health check could not run: ${e instanceof Error ? e.message : String(e)}`.slice(0, 220) };
+  }
 }
 
 /** A new private device cookie: 32 random bytes. It identifies a browser, nothing else; it is not a sign-in. */

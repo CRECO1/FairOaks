@@ -162,11 +162,14 @@ export const CRON_RULES: Record<CronKey, CronRule> = {
   'login-watch': {
     every: 10, real: b => num(b.added) + num(b.ended) + num(b.noticed) > 0,
     say: b => {
-      if (b.ready === false) return 'Waiting for the database step: nothing is recorded yet';
+      const gate = b.gate === 'ok' ? ' · cut-off rule on' : '';
+      if (b.ready === false) return `Waiting for the database step: nothing is recorded yet${gate}`;
       const notes = num(b.noticed) > 0 ? `; ${s(num(b.noticed), 'notice')} ${num(b.emailed) > 0 ? 'emailed' : b.notices_on ? 'noted, the email could not be sent' : 'noted (emails are off)'}` : '';
-      return `${s(num(b.live), 'open sign-in')}: ${num(b.added)} new, ${num(b.ended)} ended${notes}`;
+      return `${s(num(b.live), 'open sign-in')}: ${num(b.added)} new, ${num(b.ended)} ended${notes}${gate}`;
     },
-    soft: b => (b.notices_on === true && num(b.noticed) > 0 && num(b.emailed) === 0 ? 'A sign-in notice was due but the email could not be sent.' : null),
+    soft: b => (typeof b.gate_problem === 'string' && b.gate_problem
+      ? `The rule that cuts off a paused or signed-out login has a problem: ${b.gate_problem}`
+      : b.notices_on === true && num(b.noticed) > 0 && num(b.emailed) === 0 ? 'A sign-in notice was due but the email could not be sent.' : null),
   },
 };
 

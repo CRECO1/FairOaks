@@ -15,8 +15,8 @@ import MfaSettings from './MfaSettings';
 import SettingsPage from './SettingsPage';
 import { needsSecondFactor, hasVerifiedFactor } from '@/lib/mfa';
 import { confirmDialog } from '@/lib/confirm-dialog';
-import { CHECKIN_EVERY_MS, isPlainRefusal, loginActionProblem } from '@/lib/login-rules';
-import { checkInSession, confirmEnded, leaveSignInNote, takeSignInNote } from '@/lib/session-checkin-client';
+import { CHECKIN_EVERY_MS, isPlainRefusal, loginActionProblem, noProfileVerdict } from '@/lib/login-rules';
+import { PAUSED_NOTE, checkInSession, confirmEnded, leaveSignInNote, takeSignInNote } from '@/lib/session-checkin-client';
 import { CRM_TOKENS_CSS } from '@/components/crm/crm-tokens-css';
 import { addDaysYmd, isDone } from '@/lib/tasks-view';
 import { waitingLine, isQuietDeal } from '@/lib/waiting-rules';
@@ -2381,7 +2381,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       const r = await checkInSession(tokenRef.current, onTimer);
       if (stopped || r === 'ok' || r === 'skipped') return;
       if (r === 'ended' && !(await confirmEnded(() => supabase.auth.getUser()))) return;
-      if (r === 'paused') leaveSignInNote('This login is paused. Ask the account owner to turn it back on.');
+      if (r === 'paused') leaveSignInNote(PAUSED_NOTE);
       await supabase.auth.signOut({ scope: 'local' });
     };
     void tick();
@@ -2556,6 +2556,17 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
       loadCampaignProjects();
       setTimeout(() => { loadAllTasks(updated); loadAllCommissions(); }, 500);
     } else {
+      // No profile row came back. The database gives the same "nothing" to a pass whose sign-in was ended or whose login is
+      // paused, so ask the sign-in system before calling this a first login: otherwise a cut-off browser showed the CRM as a
+      // brand-new, empty agent.
+      const { data: who, error: whoError } = await supabase.auth.getUser();
+      const verdict = noProfileVerdict({ user: who?.user as { banned_until?: string | null } | null, error: whoError as { status?: number } | null }, Date.now());
+      if (verdict === 'ended' || verdict === 'paused') {
+        if (verdict === 'paused') leaveSignInNote(PAUSED_NOTE);
+        await supabase.auth.signOut({ scope: 'local' }); setSession(null); setProfile(null); setLoading(false);
+        return;
+      }
+      if (verdict === 'unsure') { setProfileLoadFailed(true); setLoading(false); return; }
       // First login with no profile yet — auto-create an AGENT profile. The role is
       // deliberately NOT read from user_metadata: a signing-up user controls their own
       // metadata, so trusting it would let anyone mint themselves an admin. Elevation to

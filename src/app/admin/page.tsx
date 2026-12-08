@@ -4,7 +4,7 @@ import { useEffect, useState, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import type { Session } from '@supabase/supabase-js';
-import { checkInSession } from '@/lib/session-checkin-client';
+import { PAUSED_NOTE, checkInSession, confirmEnded, leaveSignInNote, takeSignInNote } from '@/lib/session-checkin-client';
 
 type Tab = 'listings' | 'sold' | 'agents' | 'neighborhoods' | 'testimonials' | 'leads' | 'settings';
 
@@ -107,7 +107,8 @@ function TagEditor({ label = 'Specialties', value, onChange }: { label?: string;
 function LoginForm({ onLogin }: { onLogin: (s: Session) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+  // Starts with the one-time line left when this page signed a paused login out ("This login is paused…"), if there is one.
+  const [error, setError] = useState(() => takeSignInNote());
   const [loading, setLoading] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -537,15 +538,26 @@ function AdminPageInner() {
   }
 
   useEffect(() => {
-    // checkInSession: this page is one of the CRM's own sign-in screens, so a sign-in used here is written to the sign-in record
-    // as opened in the CRM (record only: this page signs nobody out on the answer).
+    let stopped = false;
+    // This page is one of the CRM's own sign-in screens, so a sign-in used here is written to the sign-in record as opened in
+    // the CRM. The answer is also how a paused or signed-out login finds out, exactly as in the CRM: the database gives such a
+    // login nothing, so without this the page sat on "Loading…" with empty lists instead of asking to sign in. Only a plain
+    // refusal that the sign-in system itself confirms signs this browser out: an unreachable server never does.
+    const check = async (token: string | null | undefined) => {
+      const r = await checkInSession(token);
+      if (stopped || r === 'ok' || r === 'skipped') return;
+      if (r === 'ended' && !(await confirmEnded(() => supabase.auth.getUser()))) return;
+      if (r === 'paused') leaveSignInNote(PAUSED_NOTE);
+      await supabase.auth.signOut({ scope: 'local' });
+      if (!stopped) setSession(null);
+    };
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setLoading(false);
-      void checkInSession(data.session?.access_token);
+      void check(data.session?.access_token);
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); void checkInSession(s?.access_token); });
-    return () => subscription.unsubscribe();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); void check(s?.access_token); });
+    return () => { stopped = true; subscription.unsubscribe(); };
   }, []);
 
   async function handleSignOut() {

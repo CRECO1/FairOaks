@@ -44,6 +44,7 @@ export async function confirmEnded(getUser: () => Promise<{ data: { user: unknow
 }
 
 /** A one-time line for the sign-in screen after the CRM has signed this browser out ("This login is paused…"). */
+export const PAUSED_NOTE = 'This login is paused. Ask the account owner to turn it back on.';
 const NOTE_KEY = 'crm-signin-note';
 export function leaveSignInNote(text: string) { try { sessionStorage.setItem(NOTE_KEY, text); } catch { /* private mode: the screen just shows no line */ } }
 export function takeSignInNote(): string {
