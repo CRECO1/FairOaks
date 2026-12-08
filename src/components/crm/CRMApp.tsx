@@ -1,5 +1,6 @@
 'use client';
 
+import ProofreadBar from './ProofreadBar';
 import type { GmailDraftFiles } from '@/lib/gmail-draft-files';
 import { daysBeforeDate, daysUntilBirthday, daysUntilDate, parseDateOnly } from '@/lib/date-only';
 import { parseAlertLink } from '@/lib/alert-link';
@@ -11746,7 +11747,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     <div style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, padding: 20, marginBottom: 16 }}>
                       <div style={{ fontSize: 12, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600, marginBottom: 14 }}>Email Content</div>
                       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 14 }}>
-                        <div><label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Subject Line *</label><input className="crm-input" style={{ marginTop: 4 }} placeholder="Hi {{first_name}}, here's your market update!" value={newCampaign.email_subject} onChange={e => setNewCampaign({ ...newCampaign, email_subject: e.target.value })} /></div>
+                        <div><label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Subject Line *</label><input className="crm-input" style={{ marginTop: 4 }} placeholder="Hi {{first_name}}, here's your market update!" spellCheck value={newCampaign.email_subject} onChange={e => setNewCampaign({ ...newCampaign, email_subject: e.target.value })} /></div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
                             <label style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-6b7280)', fontWeight: 500 }}>Email Body *</label>
@@ -11846,6 +11847,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                 key={`editor-${activeCampaign?.id ?? 'new'}`}
                                 ref={emailEditorRef}
                                 contentEditable
+                                spellCheck
                                 suppressContentEditableWarning
                                 role="textbox"
                                 aria-multiline="true"
@@ -11854,6 +11856,13 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                 style={{ minHeight: 240, border: '1px solid var(--k-d1d5db)', borderTop: 'none', borderRadius: '0 0 6px 6px', padding: '14px 16px', fontSize: 14, lineHeight: 1.7, color: 'var(--k-111)', outline: 'none', fontFamily: "'DM Sans',sans-serif", background: 'var(--k-fff)', overflowY: 'auto' }}
                               />
                             </>
+                          )}
+                          {emailEditorMode === 'rich' ? (
+                            <ProofreadBar key={`proof-${activeCampaign?.id ?? 'new'}`} bodyRef={emailEditorRef} isMobile={isMobile}
+                              subject={newCampaign.email_subject} setSubject={v => setNewCampaign(prev => ({ ...prev, email_subject: v }))}
+                              onChange={() => setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body }))} />
+                          ) : (
+                            <div style={{ marginTop: 6, fontSize: 12, color: 'var(--k-6b7280)' }}>Switch to Visual to check spelling and grammar.</div>
                           )}
                           {!newCampaign.email_body.includes('{{unsubscribe_url}}') && newCampaign.email_body.replace(/<[^>]*>/g, '').length > 0 && (
                             <div style={{ marginTop: 6, fontSize: 12, color: '#d97706', background: 'var(--k-fffbeb)', border: '1px solid var(--k-fde68a)', borderRadius: 6, padding: '5px 10px' }}>

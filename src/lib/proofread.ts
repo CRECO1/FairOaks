@@ -3,6 +3,9 @@
 export type Fix = { where: 'subject' | 'body'; find: string; replace: string; why: string };
 
 /** The model's answer → fixes whose `find` really is in what was sent. Anything else is dropped. */
+// Merge fields ({{first_name}}) are filled in at send time: a "fix" that changes one would break the email.
+const fields = (s: string) => (s.match(/\{\{[^{}]*\}\}/g) ?? []).join('|');
+
 export function parseFixes(raw: string, subject: string, body: string): Fix[] | null {
   const a = raw.indexOf('['), b = raw.lastIndexOf(']');
   if (a < 0 || b < a) return null;
@@ -12,6 +15,7 @@ export function parseFixes(raw: string, subject: string, body: string): Fix[] | 
   const out: Fix[] = [];
   for (const x of list as Array<Partial<Fix> | null>) {
     if (!x || typeof x.find !== 'string' || typeof x.replace !== 'string' || !x.find || x.find === x.replace) continue;
+    if (fields(x.find) !== fields(x.replace) || /\{\{|\}\}/.test((x.find + x.replace).replace(/\{\{[^{}]*\}\}/g, ''))) continue;
     const where = x.where === 'subject' ? 'subject' : 'body';
     if (!(where === 'subject' ? subject : body).includes(x.find)) continue;
     out.push({ where, find: x.find, replace: x.replace, why: String(x.why ?? '').slice(0, 80) });
