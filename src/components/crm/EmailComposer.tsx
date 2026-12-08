@@ -8,6 +8,7 @@ import type { CrmAttachItem } from '@/lib/crm-attachments';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { confirmDialog } from '@/lib/confirm-dialog';
+import ProofreadBar from './ProofreadBar';
 import { getDraft, writeLocalDraft, pushDraft, deleteDraft, dropLocalDraft, draftRev, draftUnsynced, draftSettled, fetchDraft, takeServerDraft, draftFilesKey, holdDraftOpen, announceDraft, onDraftEvent, type DraftContext, type DraftHold, type ServerDraft } from '@/lib/email-drafts';
 import { sameDraftText, SENDING_FRESH_MS, type DraftText } from '@/lib/draft-guard';
 import { holdText } from '@/lib/draft-hold';
@@ -922,7 +923,7 @@ export default function EmailComposer(p: EmailComposerProps) {
           {p.subjectReadOnly ? (
             <span style={{ flex: 1, minWidth: 0, padding: '11px 0', fontSize: 14, fontWeight: 600, color: 'var(--k-374151)' }}>{p.subject}</span>
           ) : (
-            <input ref={subjRef} value={p.subject} onChange={e => p.setSubject(e.target.value)} placeholder="Subject" aria-label="Subject"
+            <input ref={subjRef} value={p.subject} onChange={e => p.setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" spellCheck
               style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', fontSize: 15, fontWeight: 600, color: 'var(--k-111)', fontFamily: "'DM Sans',sans-serif", padding: '10px 2px' }} />
           )}
         </div>
@@ -1012,6 +1013,7 @@ export default function EmailComposer(p: EmailComposerProps) {
           ref={p.bodyRef}
           className="crm-email-body"
           contentEditable
+          spellCheck
           suppressContentEditableWarning
           role="textbox"
           aria-multiline="true"
@@ -1027,6 +1029,9 @@ export default function EmailComposer(p: EmailComposerProps) {
             ? { flex: 1, minHeight: p.isMobile ? 160 : 220, overflowY: 'auto', padding: '12px 14px', fontSize: 15, fontFamily: 'Arial, sans-serif', lineHeight: 1.6, outline: 'none', color: 'var(--k-111)' }
             : { minHeight: p.isMobile ? 200 : 190, maxHeight: p.isMobile ? '45vh' : 360, overflowY: 'auto', padding: '12px 14px', fontSize: 15, fontFamily: 'Arial, sans-serif', lineHeight: 1.6, outline: 'none', color: 'var(--k-111)' }}
         />
+
+        <ProofreadBar bodyRef={p.bodyRef} subject={p.subject} setSubject={p.subjectReadOnly ? undefined : p.setSubject} isMobile={p.isMobile}
+          onChange={() => { syncMirror(); scheduleSave(); }} />
 
         {!dock && <AttachmentCards isMobile={p.isMobile} items={previewItems} onRemove={removeAttachment} />}
         {pickerOpen && p.crmFiles && (
