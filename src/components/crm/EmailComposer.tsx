@@ -301,7 +301,11 @@ export default function EmailComposer(p: EmailComposerProps) {
   // By the time a closing window's cleanup runs, React has detached the editor element — so keep a copy of what
   // was typed, or closing would read an empty body and wipe the very draft it is meant to keep.
   const mirror = useRef({ html: '', text: '' });
-  const syncMirror = () => { const el = p.bodyRef.current; if (el) mirror.current = { html: el.innerHTML.trim(), text: (el.innerText ?? '').trim() }; };
+  // Opening another draft swaps the window in one step, and the shared ref then points at the NEW window's empty editor while this
+  // one is closing. A closing window reads only its own editor (`ownBody`), or it would delete its draft as "empty".
+  const ownBody = useRef<HTMLDivElement | null>(null);
+  const closing = useRef(false);
+  const syncMirror = () => { const el = p.bodyRef.current; if (el && !(closing.current && el !== ownBody.current)) mirror.current = { html: el.innerHTML.trim(), text: (el.innerText ?? '').trim() }; };
   const firing = useRef(false); // a send is in flight: don't re-save the text that is on its way out
   const filesRef = useRef<CrmAttachItem[]>([]); filesRef.current = p.crmFiles?.items ?? []; // the newest attached CRM files, for the delayed autosave
 
@@ -417,7 +421,8 @@ export default function EmailComposer(p: EmailComposerProps) {
       if (!draftUnsynced(p.draftKey)) inStep.current = written.current = stampOf({ subject: d.subject, to: d.to, moreTo: d.moreTo, cc: d.cc, bcc: d.bcc, html: mirror.current.html, files: d.context.files ?? [] });
       setDraftNote('Draft restored');
     }
-    return () => { saveNow('close'); };
+    ownBody.current = body; closing.current = false;
+    return () => { closing.current = true; saveNow('close'); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [p.subject, p.moreTo, p.cc, bcc]);
