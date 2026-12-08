@@ -123,7 +123,8 @@ export type EditorField = { page: number; fx: number; fy: number; fw: number; ty
 export default function TransactionDocEditor({
   form, url, authToken, isAdmin, deals, dealId, listingId, businessUnit, submissionId, fieldPrefill, isMobile = false, keysEnabled = true, recipients, onSend, onFieldsChange, onBack, onToast, onClose, onSaved, autoSave = false,
 }: {
-  form: { id: string; name: string };
+  /** templateName / templateCode: the library form behind a SAVED document, when `name` is the document's own title. */
+  form: { id: string; name: string; templateName?: string; templateCode?: string };
   url: string;
   authToken?: string;
   isAdmin?: boolean;
@@ -228,8 +229,10 @@ export default function TransactionDocEditor({
   // By id for the known templates, and by name so a lease LOI added to the library
   // later (e.g. the Short-Term to Long-Term letter) still opens in the builder when it
   // is launched from Transaction Docs, which doesn't pass a form_code.
-  const isLoiLease = LOI_LEASE_FORM_IDS.includes(form.id) || /letter of intent to lease/i.test(form.name || '');
-  const isLoi = form.id === LOI_PURCHASE_FORM_ID || isLoiLease;
+  // A saved letter is titled for its deal ("LOI - Tenant (Property)"), so judge by the template it came from.
+  const templateName = form.templateName || form.name || '';
+  const isLoiLease = LOI_LEASE_FORM_IDS.includes(form.id) || form.templateCode === 'LOI-LEASE' || /letter of intent to lease/i.test(templateName);
+  const isLoi = form.id === LOI_PURCHASE_FORM_ID || form.templateCode === 'LOI-PURCHASE' || isLoiLease;
   const imported = !form.id;
 
   // ── Load PDF + measure pages ────────────────────────────────────────────────
@@ -994,7 +997,7 @@ export default function TransactionDocEditor({
       <LoiBuilder
         formId={form.id}
         name={form.name}
-        spec={isLoiLease ? leaseSpec(assetFromFormName(form.name)) : LOI_PURCHASE_SPEC}
+        spec={isLoiLease ? leaseSpec(assetFromFormName(templateName)) : LOI_PURCHASE_SPEC}
         submissionId={submissionId}
         listingId={listingId}
         dealId={dealId}
