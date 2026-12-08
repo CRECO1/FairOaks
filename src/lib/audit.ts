@@ -57,11 +57,13 @@ export type AuditAction =
   //   signout_everywhere  - a person ended all of their own sessions (api/crm/account/sign-out-everywhere)
   //   login_paused / login_unpaused - the owner blocked or unblocked a login without deleting it (api/crm/logins/[id]/pause)
   //   role_changed        - the owner made someone an admin or an agent (api/crm/profiles/[id]); metadata has from / to
+  //   login_signed_out    - the owner ended every open sign-in of another login (api/crm/logins/[id]/sign-out); metadata has email / ended
   | 'password_changed'
   | 'signout_everywhere'
   | 'login_paused'
   | 'login_unpaused'
-  | 'role_changed';
+  | 'role_changed'
+  | 'login_signed_out';
 
 interface AuditParams {
   actorId: string;

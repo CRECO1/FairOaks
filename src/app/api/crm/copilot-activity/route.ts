@@ -220,6 +220,7 @@ function describeAccountAction(action: string | null, m: Record<string, any>): s
     case 'login_paused':       return `Paused a login${m.email ? ` (${m.email})` : ''}`;
     case 'login_unpaused':     return `Un-paused a login${m.email ? ` (${m.email})` : ''}`;
     case 'role_changed':       return `Changed a role${m.from && m.to ? `: ${m.from} to ${m.to}` : ''}`;
+    case 'login_signed_out':   return `Signed a login out everywhere${m.email ? ` (${m.email})` : ''}`;
     default:                   return (action ?? 'activity').replace(/_/g, ' ');
   }
 }

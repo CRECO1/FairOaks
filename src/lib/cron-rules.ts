@@ -7,7 +7,7 @@ export type CronKey =
   | 'mls-sync' | 'mls-reconcile' | 'broker-ingest' | 'campaigns' | 'action-plans' | 'scheduled-emails' | 'reply-scan'
   | 'task-reminders' | 'esign-reminders' | 'lease-expirations' | 'matchmaker' | 'market-report' | 'listing-alerts'
   | 'weekly-digest' | 'known-contact-summary' | 'campaign-call-digest' | 'backup-watch' | 'integration-health'
-  | 'tracking-health' | 'job-watch';
+  | 'tracking-health' | 'job-watch' | 'login-watch';
 
 type Body = Record<string, unknown>;
 
@@ -158,6 +158,15 @@ export const CRON_RULES: Record<CronKey, CronRule> = {
       if (b.watchOnly) return num(b.wouldAlert) > 0 ? `Watch-only, nothing sent. Would have alerted on${keys}` : `Watch-only: ${s(num(b.problems), 'problem')} open, nothing new to alert on`;
       return num(b.emailed) + num(b.pushed) > 0 ? `Alert sent${keys}` : `${s(num(b.problems), 'problem')} open, nothing new to send`;
     },
+  },
+  'login-watch': {
+    every: 10, real: b => num(b.added) + num(b.ended) + num(b.noticed) > 0,
+    say: b => {
+      if (b.ready === false) return 'Waiting for the database step: nothing is recorded yet';
+      const notes = num(b.noticed) > 0 ? `; ${s(num(b.noticed), 'notice')} ${num(b.emailed) > 0 ? 'emailed' : b.notices_on ? 'noted, the email could not be sent' : 'noted (emails are off)'}` : '';
+      return `${s(num(b.live), 'open sign-in')}: ${num(b.added)} new, ${num(b.ended)} ended${notes}`;
+    },
+    soft: b => (b.notices_on === true && num(b.noticed) > 0 && num(b.emailed) === 0 ? 'A sign-in notice was due but the email could not be sent.' : null),
   },
 };
 

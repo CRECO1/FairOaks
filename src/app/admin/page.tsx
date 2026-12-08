@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import type { Session } from '@supabase/supabase-js';
+import { checkInSession } from '@/lib/session-checkin-client';
 
 type Tab = 'listings' | 'sold' | 'agents' | 'neighborhoods' | 'testimonials' | 'leads' | 'settings';
 
@@ -536,11 +537,14 @@ function AdminPageInner() {
   }
 
   useEffect(() => {
+    // checkInSession: this page is one of the CRM's own sign-in screens, so a sign-in used here is written to the sign-in record
+    // as opened in the CRM (record only: this page signs nobody out on the answer).
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session);
       setLoading(false);
+      void checkInSession(data.session?.access_token);
     });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); void checkInSession(s?.access_token); });
     return () => subscription.unsubscribe();
   }, []);
 

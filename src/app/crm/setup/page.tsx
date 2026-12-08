@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import { PASSWORD_MIN, passwordProblem } from '@/lib/login-rules';
+import { checkInSession } from '@/lib/session-checkin-client';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -50,6 +51,8 @@ export default function CRMSetupPage() {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY') && session) {
         setStatus('ready');
+        // An invite or reset link opened here is the CRM's own screen: write it to the sign-in record as such (record only).
+        void checkInSession(session.access_token);
       } else if (event === 'INITIAL_SESSION' && !session) {
         setStatus('error');
       }

@@ -58,6 +58,7 @@ export const JOBS: JobDef[] = [
   sys('integration-health', 'Property DB health check', 'every 3 hours', 8, 'ran'),
   sys('tracking-health', 'Email click-tracking check', 'every 6 hours', 14, 'ran'),
   sys('job-watch', 'Scheduled-job alerts (this check)', 'every hour', 3, 'an alert was sent'),
+  sys('login-watch', 'Sign-in record', 'every 10 minutes', 3, 'a sign-in began or ended', { failHours: 3 }),
 ];
 
 export const groupOf = (j: JobDef): JobGroup => j.group ?? 'tagging';

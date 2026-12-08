@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { needsSecondFactor } from '@/lib/mfa';
+import { checkInSession } from '@/lib/session-checkin-client';
 import type { DrivePerson } from './DocsDrive';
 
 /**
@@ -24,6 +25,7 @@ export function useCrmSession(bu: 'commercial' | 'residential') {
       if (!alive) return;
       if (!s || needsSecondFactor(s.user, s.access_token)) { setState('out'); return; }
       setToken(s.access_token);
+      void checkInSession(s.access_token);   // a document opened on its own page counts as the CRM being open (record only)
       const [{ data: mine }, { data: all }] = await Promise.all([
         supabase.from('crm_profiles').select('id,first_name,last_name,role,business_unit').eq('id', s.user.id).single(),
         supabase.from('crm_profiles').select('id,first_name,last_name,role').or(`business_unit.eq.${bu},role.eq.admin,role.eq.super_admin`).order('last_name'),

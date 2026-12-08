@@ -194,4 +194,24 @@ assert.match(pushText([prob('a'), prob('b'), prob('c')], [])!.body, /\(\+2 more,
 assert.deepEqual(pushText([], ['MLS listings refresh']), { title: 'CRM: back to normal', body: 'MLS listings refresh is working again.' });
 assert.ok(pushText([prob('a', { sentence: 'x'.repeat(600) })], [])!.body.length <= 240);
 
+// ═══ The sign-in watch (every 10 minutes) ═══
+{
+  const waiting = run('login-watch', { ok: true, ready: false });
+  assert.ok(waiting?.ok && !waiting.real && /database step/.test(waiting.summary), 'before the database step it signs the log as waiting, not as a failure');
+  assert.equal(run('login-watch', { ok: true, ready: false }, { minute: 20 }), null, 'and only once an hour');
+  const busy = run('login-watch', { ok: true, ready: true, live: 7, added: 1, ended: 0, noticed: 0, emailed: 0, notices_on: false }, { minute: 40 });
+  assert.ok(busy?.ok && busy.real && busy.summary === '7 open sign-ins: 1 new, 0 ended', `a new sign-in is real work and is always logged (${busy?.summary})`);
+  assert.equal(run('login-watch', { ok: true, ready: true, live: 7, added: 0, ended: 0, noticed: 0, emailed: 0, notices_on: false }, { minute: 40 }), null, 'a quiet run mid-hour is not logged');
+  const quietTop = run('login-watch', { ok: true, ready: true, live: 1, added: 0, ended: 0, noticed: 0, emailed: 0, notices_on: false });
+  assert.ok(quietTop?.ok && !quietTop.real && quietTop.summary === '1 open sign-in: 0 new, 0 ended', 'a quiet run at the top of the hour is');
+  const silent = run('login-watch', { ok: true, ready: true, live: 3, added: 0, ended: 0, noticed: 1, emailed: 0, notices_on: false }, { minute: 30 });
+  assert.ok(silent?.ok && /1 notice noted \(emails are off\)/.test(silent.summary), 'emails off: a notice is noted, and that is not a problem');
+  const sent = run('login-watch', { ok: true, ready: true, live: 3, added: 0, ended: 0, noticed: 1, emailed: 2, notices_on: true }, { minute: 30 });
+  assert.ok(sent?.ok && /1 notice emailed/.test(sent.summary), 'emails on and sent');
+  const unsent = run('login-watch', { ok: true, ready: true, live: 3, added: 0, ended: 0, noticed: 1, emailed: 0, notices_on: true }, { minute: 30 });
+  assert.ok(unsent && !unsent.ok && /could not be sent/.test(unsent.summary), 'emails on but nothing went out: that is a problem');
+  const broke = run('login-watch', { ok: false, ready: true, error: 'Could not read the sign-in record: boom' }, { status: 500 });
+  assert.ok(broke && !broke.ok && /boom/.test(broke.summary), 'a failed read is a failure');
+}
+
 console.log('job-watch: ok');

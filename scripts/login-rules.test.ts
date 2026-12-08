@@ -1,7 +1,10 @@
 // Rules about logins: device names, unused logins, who may pause whom, new passwords.
 // Run: npx tsx scripts/login-rules.test.ts
 import assert from 'node:assert/strict';
-import { PASSWORD_MIN, UNUSED_DAYS, daysSince, deviceLabel, isBrowser, loginActionProblem, passwordProblem, usageFlag, type LoginAction } from '../src/lib/login-rules';
+import {
+  CHECKIN_GRACE_MIN, PASSWORD_MIN, UNUSED_DAYS, daysSince, deviceLabel, deviceNews, isBrowser, isDeviceCookie, isUuid, latestTime, loginActionProblem,
+  noticeWords, isPlainRefusal, passwordProblem, sessionIdFromToken, signInNotice, usageFlag, type LoginAction, type SignInRow,
+} from '../src/lib/login-rules';
 
 let n = 0;
 const ok = (cond: unknown, what: string) => { n++; assert.ok(cond, what); };
@@ -115,5 +118,71 @@ eq(passwordProblem('x1!y'.repeat(18), 'x1!y'.repeat(18)), null, '72 characters i
 ok(passwordProblem('é'.repeat(40) + 'abc1', 'é'.repeat(40) + 'abc1'), 'counted in bytes: 40 accented letters are 80 bytes');
 ok(/12/.test(passwordProblem('short', 'short') ?? ''), 'the message names the minimum');
 ok(/match/.test(passwordProblem(good, 'something else 99') ?? ''), 'the message says they do not match');
+
+// ── The sign-in record ─────────────────────────────────────────────────────
+const SID = '3f0c2a44-1b7e-4c59-9a1d-0e8f6b2c7d10';
+const b64u = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const tokenWith = (payload: unknown) => `${b64u({ alg: 'HS256' })}.${b64u(payload)}.sig`;
+eq(sessionIdFromToken(tokenWith({ sub: 'u1', session_id: SID })), SID, 'the sign-in is read from the token');
+eq(sessionIdFromToken(tokenWith({ sub: 'u1', session_id: SID.toUpperCase() })), SID, 'in one spelling, whatever the case');
+eq(sessionIdFromToken(tokenWith({ sub: 'u1', name: 'José Ñandú ✓', session_id: SID })), SID, 'accented letters elsewhere in the token do not break it');
+eq(sessionIdFromToken(tokenWith({ sub: 'u1' })), null, 'a token with no sign-in in it');
+eq(sessionIdFromToken(tokenWith({ session_id: 'not-a-uuid' })), null, 'a sign-in that is not an id is refused');
+eq(sessionIdFromToken(tokenWith({ session_id: 42 })), null, 'a number is refused');
+eq(sessionIdFromToken('abc.def'), null, 'garbage');
+eq(sessionIdFromToken('abc'), null, 'no dots');
+eq(sessionIdFromToken(''), null, 'empty');
+
+// Only a plain refusal may sign a browser out
+for (const s of [400, 401, 403, 404, 422]) eq(isPlainRefusal(s), true, `${s} is the sign-in system saying no`);
+eq(isPlainRefusal(429), false, 'too many requests is the system being busy, not a refusal');
+eq(isPlainRefusal(408), false, 'a timeout is not a refusal');
+for (const s of [500, 502, 503, 504]) eq(isPlainRefusal(s), false, `${s} is the system being down`);
+eq(isPlainRefusal(0), false, 'no answer at all (offline)');
+eq(isPlainRefusal(200), false, 'a good answer');
+eq(isPlainRefusal(undefined), false, 'no status');
+eq(isPlainRefusal(null), false, 'null');
+eq(isPlainRefusal('401'), false, 'text is not a status');
+eq(sessionIdFromToken(null), null, 'nothing');
+eq(sessionIdFromToken(`x.${Buffer.from('[1,2]').toString('base64url')}.y`), null, 'a payload that is not an object');
+ok(isUuid(SID) && !isUuid('3f0c2a44') && !isUuid(null) && !isUuid(`${SID} or 1=1`), 'only a whole id counts as an id');
+
+const cookie = Buffer.alloc(32, 7).toString('base64url');
+eq(cookie.length, 43, '32 random bytes are 43 characters');
+ok(isDeviceCookie(cookie), 'a device cookie the server made is accepted');
+ok(!isDeviceCookie(cookie.slice(1)) && !isDeviceCookie(`${cookie}x`) && !isDeviceCookie(`${cookie.slice(0, 42)};`) && !isDeviceCookie('') && !isDeviceCookie(undefined), 'anything else is thrown away');
+
+eq(deviceNews({ baseline: false, deviceSeenBefore: false }), 'new', 'a browser this login has never used');
+eq(deviceNews({ baseline: false, deviceSeenBefore: true }), 'known', 'a browser it has used before');
+eq(deviceNews({ baseline: true, deviceSeenBefore: false }), 'known', 'already signed in when recording began: learned without a word');
+eq(deviceNews({ baseline: true, deviceSeenBefore: true }), 'known', 'both');
+
+const T0 = Date.parse('2026-12-08T15:00:00Z');
+const min = (m: number) => T0 + m * 60_000;
+const row = (over: Partial<SignInRow> = {}): SignInRow => ({ baseline: false, signedInAt: new Date(T0).toISOString(), checkedInAt: null, newDevice: null, ...over });
+eq(signInNotice(row({ checkedInAt: new Date(min(1)).toISOString(), newDevice: true }), min(2)), 'new_device', 'the CRM opened on a new device');
+eq(signInNotice(row({ checkedInAt: new Date(min(1)).toISOString(), newDevice: false }), min(2)), null, 'the CRM opened on a known device: not news');
+eq(signInNotice(row({ checkedInAt: new Date(min(1)).toISOString(), newDevice: null }), min(600)), null, 'opened in the CRM, device unknown: not news');
+eq(signInNotice(row(), min(CHECKIN_GRACE_MIN - 1)), null, 'not opened in the CRM yet, still inside the wait');
+eq(signInNotice(row(), min(CHECKIN_GRACE_MIN)), 'outside_crm', 'never opened in the CRM after the wait');
+eq(signInNotice(row(), min(60 * 24)), 'outside_crm', 'and a day later it still says so');
+eq(signInNotice(row({ baseline: true }), min(60 * 24)), null, 'a sign-in from before recording began is never news');
+eq(signInNotice(row({ baseline: true, checkedInAt: new Date(min(1)).toISOString(), newDevice: true }), min(5)), null, 'even if it was marked new');
+eq(signInNotice(row({ signedInAt: 'not a date' }), min(600)), null, 'an unreadable date is "not yet", never an alarm');
+eq(signInNotice(row({ signedInAt: new Date(min(30)).toISOString() }), T0), null, 'a clock that runs behind does not raise an alarm');
+ok(CHECKIN_GRACE_MIN >= 15, 'the wait is longer than the 10 minutes between two checks, so one slow page load is not an alarm');
+
+eq(latestTime(['2026-12-01T10:00:00Z', null, '2026-12-03T09:00:00+00:00', undefined, 'junk', '2026-12-02T23:59:59Z']), '2026-12-03T09:00:00.000Z', 'the latest of several times');
+eq(latestTime([null, undefined, '', 'junk']), null, 'none');
+eq(latestTime([]), null, 'empty');
+
+for (const kind of ['new_device', 'outside_crm'] as const) for (const forOwner of [false, true]) {
+  const w = noticeWords(kind, { email: 'agent@example.com', device: 'Chrome on Mac', when: 'Tue, Dec 8, 9:00 AM Central', forOwner });
+  ok(w.subject.length > 10 && w.subject.length < 90, `${kind}: the subject fits a subject line`);
+  ok(w.paragraphs.join(' ').includes('Chrome on Mac') && w.paragraphs.join(' ').includes('Tue, Dec 8, 9:00 AM Central'), `${kind}: says what and when`);
+  eq(w.subject.includes('agent@example.com'), forOwner, `${kind}: the owner's copy names the login, the person's own copy does not need to`);
+  ok(!/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(w.subject + w.paragraphs.join(' ')), `${kind}: no address in it`);
+  ok(/Pause login|Sign out everywhere|Change password/.test(w.paragraphs.join(' ')), `${kind}: says what to do`);
+}
 
 console.log(`login-rules: ok (${n} checks)`);
