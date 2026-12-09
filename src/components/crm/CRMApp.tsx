@@ -3529,7 +3529,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   function canonicalTag(raw: string): string {
     const t = raw.trim().replace(/,$/, '').trim();
     if (!t) return t;
-    const existing = [...clients.flatMap(c => c.tags ?? []), ...deals.flatMap(d => d.tags ?? [])];
+    const existing = [...clients.flatMap(c => c.tags ?? []), ...deals.flatMap(d => d.tags ?? []), ...tagListings.map(listingTagLabel)];
     return existing.find(e => e.toLowerCase() === t.toLowerCase()) ?? t;
   }
 
@@ -6287,8 +6287,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
   /** Every tag in use across contacts AND deals — one shared vocabulary. */
   const allKnownTags = useMemo(
-    () => [...new Set([...clients.flatMap(c => c.tags ?? []), ...deals.flatMap(d => d.tags ?? [])])].sort(),
-    [clients, deals],
+    () => [...new Set([...clients.flatMap(c => c.tags ?? []), ...deals.flatMap(d => d.tags ?? []), ...tagListings.map(listingTagLabel)])].sort(),
+    [clients, deals, tagListings],
   );
 
   function getDefaultEmailBody(): string {
@@ -14228,10 +14228,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           style={{ border: 'none', outline: 'none', fontSize: 13, fontFamily: "'DM Sans',sans-serif", minWidth: 80, flex: 1 }} />
                       </div>
                       {(() => {
-                        const allTags = [...new Set(clients.flatMap(c => c.tags ?? []))].sort();
+                        const allTags = allKnownTags;
                         const suggestions = tagInput.length > 0
                           ? allTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase()) && !nc.tags.includes(t)).slice(0, 8)
-                          : tagFocused ? allTags.filter(t => !nc.tags.includes(t)).slice(0, 8) : [];
+                          : tagFocused ? allTags.filter(t => !nc.tags.includes(t)).slice(0, 60) : [];
                         if (!suggestions.length || !tagFocused) return null;
                         return (
                           <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--k-fff)', border: '1px solid var(--k-e2e8f0)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.1)', marginTop: 2, overflow: 'hidden' }}>
@@ -15812,10 +15812,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         style={{ border: 'none', outline: 'none', fontSize: 13, fontFamily: "'DM Sans',sans-serif", minWidth: 80, flex: 1 }} />
                     </div>
                     {(() => {
-                      const allTags = [...new Set(clients.flatMap(c => c.tags ?? []))].sort();
+                      const allTags = allKnownTags;
                       const suggestions = tagInput.length > 0
                         ? allTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase()) && !ec.tags.includes(t)).slice(0, 8)
-                        : tagFocused ? allTags.filter(t => !ec.tags.includes(t)).slice(0, 8) : [];
+                        : tagFocused ? allTags.filter(t => !ec.tags.includes(t)).slice(0, 60) : [];
                       if (!suggestions.length || !tagFocused) return null;
                       return (
                         <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--k-fff)', border: '1px solid var(--k-e2e8f0)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.1)', marginTop: 2, overflow: 'hidden' }}>
