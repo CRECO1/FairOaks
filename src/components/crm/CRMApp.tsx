@@ -2136,6 +2136,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   // Bulk tag contacts
   const [showBulkTag, setShowBulkTag] = useState(false);
   const [bulkTagValue, setBulkTagValue] = useState('');
+  const [cardTagValue, setCardTagValue] = useState(''); // the Tags box on an open contact card
 
   // Contacts pagination
   const [contactsTotal, setContactsTotal] = useState(0);
@@ -3557,6 +3558,22 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     showToast(`Tag "${tag}" ${mode === 'add' ? 'added to' : 'removed from'} ${toUpdate.length} contact${toUpdate.length !== 1 ? 's' : ''}`);
     setShowBulkTag(false);
     setBulkTagValue('');
+  }
+
+  /** Add or remove ONE tag on the open contact card (properties included) and save it straight away. */
+  async function changeCardTag(c: Client, mode: 'add' | 'remove', raw: string) {
+    const tag = mode === 'add' ? canonicalTag(raw) : raw;
+    if (!tag) return;
+    const current = c.tags ?? [];
+    const next = mode === 'add'
+      ? (current.some(t => t.toLowerCase() === tag.toLowerCase()) ? current : [...current, tag])
+      : current.filter(t => t.toLowerCase() !== tag.toLowerCase());
+    if (next === current) { setCardTagValue(''); return; }
+    const { error } = await supabase.from('crm_clients').update({ tags: next }).eq('id', c.id);
+    if (error) { showToast(`Couldn't save the tag: ${error.message}`); return; }
+    setClients(prev => prev.map(x => (x.id === c.id ? { ...x, tags: next } : x)));
+    setActiveClient(prev => (prev && prev.id === c.id ? { ...prev, tags: next } : prev));
+    setCardTagValue('');
   }
 
   // ── Task Management ───────────────────────────────────────────────────────────
@@ -14625,6 +14642,35 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     </div>
                   </div>
                 )}
+
+                {/* Tags — properties they are tied to show first; add or remove right here (saves at once) */}
+                <div style={{ marginBottom: 14 }}>
+                  <div style={{ fontSize: 10, letterSpacing: 1.5, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600, marginBottom: 6 }}>Tags · properties</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    {(() => {
+                      const propSet = new Set(tagListings.map(l => listingTagLabel(l).toLowerCase()));
+                      const mine = [...(c.tags ?? [])].sort((x, y) => Number(propSet.has(y.toLowerCase())) - Number(propSet.has(x.toLowerCase())));
+                      return mine.map(tag => (
+                        <span key={tag} style={{ background: propSet.has(tag.toLowerCase()) ? 'var(--k-fdf6e9)' : 'var(--k-fef3c7)', color: 'var(--k-92400e)', padding: '2px 8px', borderRadius: 10, fontSize: 12.5, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          {propSet.has(tag.toLowerCase()) ? '🏢 ' : ''}{tag}
+                          {(isAdmin || c.agent_id === profile!.id) && <button onClick={() => changeCardTag(c, 'remove', tag)} aria-label={`Remove tag ${tag}`} title="Remove tag" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--k-b45309)', fontSize: 11, padding: '0 0 0 2px', lineHeight: 1 }}>✕</button>}
+                        </span>
+                      ));
+                    })()}
+                    {!(c.tags ?? []).length && <span style={{ fontSize: 13, color: 'var(--k-d1d5db)' }}>No tags yet</span>}
+                  </div>
+                  {(isAdmin || c.agent_id === profile!.id) && (
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                      <input className="crm-input" list="crm-card-tags" placeholder="Add a property or tag…" value={cardTagValue}
+                        onChange={e => setCardTagValue(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter' && cardTagValue.trim()) { e.preventDefault(); changeCardTag(c, 'add', cardTagValue); } }}
+                        style={{ flex: 1, minWidth: 0, fontSize: 14 }} />
+                      <datalist id="crm-card-tags">{allKnownTags.map(t => <option key={t} value={t} />)}</datalist>
+                      <button onClick={() => changeCardTag(c, 'add', cardTagValue)} disabled={!cardTagValue.trim()} className="crm-btn"
+                        style={{ opacity: cardTagValue.trim() ? 1 : 0.5 }}>+ Add</button>
+                    </div>
+                  )}
+                </div>
 
                 {/* Email Campaigns — which marketing campaigns this contact is enrolled in,
                     so you can tell at a glance whether they're on our email marketing. The
