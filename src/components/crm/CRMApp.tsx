@@ -6302,6 +6302,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     return true;
   });
 
+  /** Property tags only (one per listing, by street address) — what the contact tag pickers suggest. */
+  const propertyTagNames = useMemo(() => [...new Set(tagListings.map(listingTagLabel))].sort(), [tagListings]);
   /** Every tag in use across contacts AND deals — one shared vocabulary. */
   const allKnownTags = useMemo(
     () => [...new Set([...clients.flatMap(c => c.tags ?? []), ...deals.flatMap(d => d.tags ?? []), ...tagListings.map(listingTagLabel)])].sort(),
@@ -8283,7 +8285,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <input className="crm-input" list="crm-bulk-tags" placeholder="Tag name or property (e.g. hot-lead, 7743 Montego Rd)…" value={bulkTagValue}
                         onChange={e => setBulkTagValue(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') bulkTagContacts('add'); }}
                         style={{ flex: 1, minWidth: 200, fontSize: 14 }} autoFocus />
-                      <datalist id="crm-bulk-tags">{allKnownTags.map(t => <option key={t} value={t} />)}</datalist>
+                      <datalist id="crm-bulk-tags">{propertyTagNames.map(t => <option key={t} value={t} />)}</datalist>
                       <button onClick={() => bulkTagContacts('add')} disabled={!bulkTagValue.trim()} className="crm-btn"
                         style={{ background: '#166534', color: '#fff', border: 'none', opacity: bulkTagValue.trim() ? 1 : 0.5 }}>+ Add Tag</button>
                       <button onClick={() => bulkTagContacts('remove')} disabled={!bulkTagValue.trim()} className="crm-btn crm-btn-ghost"
@@ -14246,7 +14248,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                           style={{ border: 'none', outline: 'none', fontSize: 13, fontFamily: "'DM Sans',sans-serif", minWidth: 80, flex: 1 }} />
                       </div>
                       {(() => {
-                        const allTags = allKnownTags;
+                        const allTags = propertyTagNames;
                         const suggestions = tagInput.length > 0
                           ? allTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase()) && !nc.tags.includes(t)).slice(0, 8)
                           : tagFocused ? allTags.filter(t => !nc.tags.includes(t)).slice(0, 60) : [];
@@ -14254,7 +14256,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         return (
                           <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--k-fff)', border: '1px solid var(--k-e2e8f0)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.1)', marginTop: 2, overflow: 'hidden' }}>
                             <div style={{ padding: '4px 10px', fontSize: 10, fontWeight: 700, color: 'var(--k-94a3b8)', textTransform: 'uppercase', letterSpacing: 0.5, borderBottom: '1px solid var(--k-f1f5f9)' }}>
-                              {tagInput ? 'Matching tags' : 'Existing tags'}
+                              {tagInput ? 'Matching properties' : 'Properties'}
                             </div>
                             {suggestions.map(s => (
                               <button key={s} onMouseDown={() => { if (!nc.tags.includes(s)) setNc({ ...nc, tags: [...nc.tags, s] }); setTagInput(''); }}
@@ -14268,7 +14270,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         );
                       })()}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginTop: 2 }}>Type to search existing tags or press Enter to create new</div>
+                    <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginTop: 2 }}>Type to search properties or press Enter to add your own tag</div>
                   </div>
                 </div>
 
@@ -14665,7 +14667,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         onChange={e => setCardTagValue(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter' && cardTagValue.trim()) { e.preventDefault(); changeCardTag(c, 'add', cardTagValue); } }}
                         style={{ flex: 1, minWidth: 0, fontSize: 14 }} />
-                      <datalist id="crm-card-tags">{allKnownTags.map(t => <option key={t} value={t} />)}</datalist>
+                      <datalist id="crm-card-tags">{propertyTagNames.map(t => <option key={t} value={t} />)}</datalist>
                       <button onClick={() => changeCardTag(c, 'add', cardTagValue)} disabled={!cardTagValue.trim()} className="crm-btn"
                         style={{ opacity: cardTagValue.trim() ? 1 : 0.5 }}>+ Add</button>
                     </div>
@@ -15859,7 +15861,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         style={{ border: 'none', outline: 'none', fontSize: 13, fontFamily: "'DM Sans',sans-serif", minWidth: 80, flex: 1 }} />
                     </div>
                     {(() => {
-                      const allTags = allKnownTags;
+                      const allTags = propertyTagNames;
                       const suggestions = tagInput.length > 0
                         ? allTags.filter(t => t.toLowerCase().includes(tagInput.toLowerCase()) && !ec.tags.includes(t)).slice(0, 8)
                         : tagFocused ? allTags.filter(t => !ec.tags.includes(t)).slice(0, 60) : [];
@@ -15867,7 +15869,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       return (
                         <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, background: 'var(--k-fff)', border: '1px solid var(--k-e2e8f0)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.1)', marginTop: 2, overflow: 'hidden' }}>
                           <div style={{ padding: '4px 10px', fontSize: 10, fontWeight: 700, color: 'var(--k-94a3b8)', textTransform: 'uppercase', letterSpacing: 0.5, borderBottom: '1px solid var(--k-f1f5f9)' }}>
-                            {tagInput ? 'Matching tags' : 'Existing tags'}
+                            {tagInput ? 'Matching properties' : 'Properties'}
                           </div>
                           {suggestions.map(s => (
                             <button key={s} onMouseDown={() => { if (!ec.tags.includes(s)) setEc({ ...ec, tags: [...ec.tags, s] }); setTagInput(''); }}
@@ -15881,7 +15883,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       );
                     })()}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginTop: 2 }}>Type to search existing tags or press Enter to create new</div>
+                  <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginTop: 2 }}>Type to search properties or press Enter to add your own tag</div>
                 </div>
               </div>
 
