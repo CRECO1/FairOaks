@@ -22,9 +22,9 @@ type Msg = { from?: string; date?: string; text?: string };
 export async function POST(req: NextRequest) {
   const ctx = await getCrmContext(req);
   if (!ctx) return unauthorized();
-  const rl = await rateLimit(req, 'email-assist');
-  if (!rl.success) return NextResponse.json({ error: 'That’s a lot of AI requests — give it a few minutes.' }, { status: 429 });
   const b = await req.json().catch(() => null) as { action?: string; messages?: Msg[]; instruction?: string; subject?: string; text?: string; contact?: { label?: string; role?: string; sub?: string } } | null;
+  const rl = await rateLimit(req, b?.action === 'proofread' ? 'email-proofread' : 'email-assist');
+  if (!rl.success) return NextResponse.json({ error: 'That’s a lot of AI requests — give it a few minutes.' }, { status: 429 });
   if (b?.action === 'proofread') return proofread(String(b.subject ?? '').slice(0, 300), String(b.text ?? ''));
   if (!b || (b.action !== 'summarize' && b.action !== 'reply') || !Array.isArray(b.messages) || !b.messages.length) return NextResponse.json({ error: 'action and messages required' }, { status: 400 });
 
