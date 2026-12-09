@@ -176,6 +176,7 @@ async function run(req: NextRequest) {
       inserted: r.inserted,
       dupSkipped: r.dupSkipped,
       photosAdded: r.photosAdded,
+      addressesRecovered: r.addressesRecovered,
       // Duplicates that folded previously-missing data onto the existing row.
       dupEnriched: r.enriched,
       fieldsEnriched: r.fieldsEnriched,

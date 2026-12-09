@@ -8,6 +8,7 @@
 import { getBrokerAccessToken, listMessageIds, fetchEmail, fetchHostedImages } from './gmail';
 import { extractListing, extractDigestListings, MODEL } from './extract';
 import { upsertProperties, fetchExistingRows } from './upsert';
+import { recoverAddress, recoveryNote } from './address-recover';
 import type { Extraction, FetchedEmail, GmailImage, PropertyRecord } from './types';
 
 /**
@@ -87,6 +88,8 @@ export interface PipelineResult {
   dupSkipped: number;
   skippedNoAddress: number;
   photosAdded: number;
+  /** Listings that arrived with no street address and got one from the agent's contact link or the flyer image. */
+  addressesRecovered: number;
   /** Existing duplicate rows enriched with previously-missing data (broker + digest). */
   enriched: number;
   /** Total individual fields filled in across all enriched rows. */
@@ -138,6 +141,7 @@ export async function runPipeline(opts: PipelineOptions = {}): Promise<PipelineR
   let dupSkipped = 0;
   let skippedNoAddress = 0;
   let photosAdded = 0;
+  let addressesRecovered = 0;
   let enriched = 0;
   let fieldsEnriched = 0;
   const wouldInsert: PropertyRecord[] = [];
@@ -198,6 +202,22 @@ export async function runPipeline(opts: PipelineOptions = {}): Promise<PipelineR
             ex.notes = ex.notes ? `[Thin — address not in the email, verify] ${ex.notes}` : '[Thin — address not in the email (flyer/brochure link), verify]';
           }
         }
+        // No street address came out of the text or attached images. Brokerage blasts keep it in HOSTED flyer images or in the agents'
+        // contact-link subjects, so try those. A recovered address is stamped "verify" in the notes; a failure here never loses the listing.
+        if (!ex.address) {
+          try {
+            const rec = await recoverAddress(email, email.images);
+            if (rec) {
+              ex.address = rec.address;
+              if (!ex.city && rec.city) ex.city = rec.city;
+              if (!ex.zip && rec.zip) ex.zip = rec.zip;
+              ex.notes = ex.notes ? `${ex.notes}\n${recoveryNote(rec)}` : recoveryNote(rec);
+              addressesRecovered++;
+            }
+          } catch (err) {
+            noteError('address recovery: ' + (err as Error).message);
+          }
+        }
         items.push({ extraction: ex, photos: await pickPhotos(email) });
         listings++;
         log(
@@ -249,6 +269,7 @@ export async function runPipeline(opts: PipelineOptions = {}): Promise<PipelineR
     dupSkipped,
     skippedNoAddress,
     photosAdded,
+    addressesRecovered,
     enriched,
     fieldsEnriched,
     model: MODEL,
