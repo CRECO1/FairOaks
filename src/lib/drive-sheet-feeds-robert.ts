@@ -151,6 +151,32 @@ async function buildEmails(dc: DriveContext, cfg: Cfg, feed: string, title: stri
 }
 
 export const buildRobertEmails = (dc: DriveContext) => buildEmails(dc, ROBERT_CFG, 'robert_emails', 'Robert’s outreach emails');
+
+// "Follow-ups" tab: every email after the first to the same person, so a second or third touch (and how it landed) is easy to find.
+// Read-only on purpose: the team's notes column stays on the main tab, so one contact never has notes typed in two places.
+async function buildFollowups(dc: DriveContext, cfg: Cfg, feed: string): Promise<FeedData> {
+  const mail = (await loadMail(dc, cfg)) as WithClient[];
+  const who = (m: Mail) => m.clientId || m.to.toLowerCase();
+  const byPerson = new Map<string, WithClient[]>();
+  for (const m of mail.filter(x => !x.scheduled || !x.failed)) byPerson.set(who(m), [...(byPerson.get(who(m)) ?? []), m].sort((a, b) => a.at.localeCompare(b.at)));
+  const owed = (m: Mail) => !!m.reply && m.reply.kind !== 'Auto-reply' && !m.robertReplied;
+  const list: Array<{ m: WithClient; touch: number; earlier: string }> = [];
+  for (const mails of byPerson.values()) mails.forEach((m, i) => { if (i > 0) list.push({ m, touch: i + 1, earlier: mails.slice(0, i).map(x => stamp(x.at).slice(0, 10)).join('; ') }); });
+  const rows = list.sort((a, b) => Number(owed(b.m)) - Number(owed(a.m)) || b.m.at.localeCompare(a.m.at)).map(({ m, touch, earlier }, i) => {
+    const c = m._c;
+    const status = m.scheduled ? 'Scheduled' : m.bounced ? 'Bounced' : m.unsub ? 'Unsubscribed' : 'Sent';
+    const action = owed(m) ? (m.reply!.kind === 'Not a fit' ? 'Reply owed (not a fit: acknowledge)' : 'REPLY OWED') : '';
+    return { key: m.key, cells: [String(i + 1), `Email ${touch}`, stamp(m.at), c ? personName(c) : '', c?.business_name ?? '', m.to, m.subject, status,
+      m.scheduled ? '' : m.tracked ? (m.opens > 0 ? 'Yes' : 'No') : '–', m.tracked && !m.scheduled ? String(m.opens) : '', m.tracked ? stamp(m.lastOpen) : '',
+      m.reply ? m.reply.kind : '', m.reply ? m.reply.text : '', m.reply && m.reply.kind !== 'Auto-reply' ? (m.robertReplied ? 'Yes' : 'No') : '', action, earlier, c?.phone ?? ''] };
+  });
+  return {
+    feed, title: 'Follow-ups',
+    header: ['#', 'Which email', 'Sent (CT)', 'Contact', 'Business', 'Email', 'Subject', 'Status', 'Opened?', 'Opens', 'Last opened (CT)', 'Reply', 'What they said', `${cfg.who} answered?`, 'Action', 'Earlier emails sent', 'Phone'],
+    widths: [40, 90, 140, 150, 220, 220, 320, 100, 80, 60, 140, 90, 360, 110, 200, 200, 120], rows, layout: 1, freezeCols: 0,
+  };
+}
+export const buildRobertFollowups = (dc: DriveContext) => buildFollowups(dc, ROBERT_CFG, 'robert_followups');
 export const buildBrianEmails = (dc: DriveContext) => buildEmails(dc, BRIAN_CFG, 'brian_emails', 'Brian');
 
 async function buildSummary(dc: DriveContext, cfg: Cfg, feed: string): Promise<FeedData> {

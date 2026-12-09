@@ -3,7 +3,7 @@ import type { FeedData } from '@/lib/drive-sheet';
 import { buildCampBullis, buildVantage } from '@/lib/drive-sheet-feeds-campaign';
 import { buildFrenchCalls, buildFrenchTenants } from '@/lib/drive-sheet-feeds-french';
 import { buildRobertCardNotes, buildRobertActivity } from '@/lib/drive-sheet-feeds-card-notes';
-import { buildBrianEmails, buildBrianSummary, buildRobertEmails, buildRobertSummary } from '@/lib/drive-sheet-feeds-robert';
+import { buildBrianEmails, buildBrianSummary, buildRobertEmails, buildRobertFollowups, buildRobertSummary } from '@/lib/drive-sheet-feeds-robert';
 
 // Live CRM feeds for My Drive spreadsheets. Contacts are read AS THE CALLER (RLS decides which people they may see); the call and
 // email history tables are service-only, so they are read with the service role but only for those same contacts.
@@ -17,6 +17,7 @@ const BUILDERS = {
   vantage_calls: { name: '8026 Vantage', build: buildVantage },
   robert_emails: { name: 'Robert’s outreach emails', build: buildRobertEmails },
   robert_summary: { name: 'Open + reply rates', build: buildRobertSummary },
+  robert_followups: { name: 'Follow-ups', build: buildRobertFollowups },
   brian_summary: { name: 'Open + reply rates', build: buildBrianSummary },
   brian_emails: { name: 'Brian', build: buildBrianEmails },
   robert_card_notes: { name: 'Card notes', build: buildRobertCardNotes },
@@ -44,7 +45,7 @@ export const FEEDS = Object.fromEntries(Object.entries(BUILDERS).map(([k, f]) =>
 // him alone and he cannot open Robert's), so "admin" must not let him rebuild Robert's data in a sheet of his own. Everything else
 // (contact + call feeds) is limited by the contacts the caller can already see.
 const FEED_OWNER: Partial<Record<FeedKey, string>> = {
-  robert_emails: 'robert@crecotx.com', robert_summary: 'robert@crecotx.com', robert_card_notes: 'robert@crecotx.com', robert_activity: 'robert@crecotx.com',
+  robert_emails: 'robert@crecotx.com', robert_summary: 'robert@crecotx.com', robert_followups: 'robert@crecotx.com', robert_card_notes: 'robert@crecotx.com', robert_activity: 'robert@crecotx.com',
   brian_emails: 'brian@crecotx.com', brian_summary: 'brian@crecotx.com',
 };
 export async function feedsAllowed(keys: FeedKey[], dc: DriveContext): Promise<boolean> {

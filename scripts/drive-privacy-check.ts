@@ -22,7 +22,7 @@ const ZACK: Who = { userId: 'id-zack', role: 'super_admin' };
 const BRIAN: Who = { userId: 'id-brian', role: 'admin' };
 const ROBERT: Who = { userId: 'id-robert', role: 'agent' };
 const ED: Who = { userId: 'id-ed', role: 'agent' };
-const ROBERT_FEEDS = ['robert_emails', 'robert_summary', 'robert_card_notes', 'robert_activity'] as const;
+const ROBERT_FEEDS = ['robert_emails', 'robert_summary', 'robert_followups', 'robert_card_notes', 'robert_activity'] as const;
 const BRIAN_FEEDS = ['brian_emails', 'brian_summary'] as const;
 const SHARED_FEEDS = ['elkhorn_tenants', 'elkhorn_calls', 'french_pl_tenants', 'french_pl_calls'] as const;
 
