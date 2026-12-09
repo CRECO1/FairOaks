@@ -8263,9 +8263,10 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   <div style={{ marginBottom: 12, padding: '14px 16px', background: 'var(--k-f0fdf4)', border: '1px solid var(--k-bbf7d0)', borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--k-166534)' }}>Tag {selectedClientIds.size} contact{selectedClientIds.size !== 1 ? 's' : ''}</div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <input className="crm-input" placeholder="Tag name (e.g. hot-lead, q1-follow-up)…" value={bulkTagValue}
+                      <input className="crm-input" list="crm-bulk-tags" placeholder="Tag name or property (e.g. hot-lead, 7743 Montego Rd)…" value={bulkTagValue}
                         onChange={e => setBulkTagValue(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') bulkTagContacts('add'); }}
                         style={{ flex: 1, minWidth: 200, fontSize: 14 }} autoFocus />
+                      <datalist id="crm-bulk-tags">{allKnownTags.map(t => <option key={t} value={t} />)}</datalist>
                       <button onClick={() => bulkTagContacts('add')} disabled={!bulkTagValue.trim()} className="crm-btn"
                         style={{ background: '#166534', color: '#fff', border: 'none', opacity: bulkTagValue.trim() ? 1 : 0.5 }}>+ Add Tag</button>
                       <button onClick={() => bulkTagContacts('remove')} disabled={!bulkTagValue.trim()} className="crm-btn crm-btn-ghost"
