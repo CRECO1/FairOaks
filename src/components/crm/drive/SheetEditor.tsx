@@ -1314,6 +1314,21 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
     { group: 'Help', label: 'Keyboard shortcuts', run: () => setHelpDlg('keys') }, { group: 'Help', label: 'Function list', run: () => setHelpDlg('funcs') },
   ] : [];
   if (!tab) return <div style={{ padding: 28, color: 'var(--k-9ca3af)' }}>Opening…</div>;
+  // one row number, used for the scrolling rows and for the pinned (frozen) rows above them
+  const rowNum = (i: number) => {
+    const r = rowAt(i); const inS = r >= R.r1 && r <= R.r2;
+    return (
+      <div key={r} onMouseDown={e => beginRowDrag(r, e)} onMouseEnter={() => setHoverRow(r)} onMouseLeave={() => setHoverRow(h => (h === r ? null : h))} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
+        onContextMenu={e => { e.preventDefault(); e.stopPropagation(); if (!inS) setSel({ r, c: 0, r2: r, c2: ncols - 1 }); setCtx({ x: e.clientX, y: e.clientY, r, c: 0, head: 'row' }); }}
+        style={{ position: 'absolute', top: tops[i], height: heights[i], width: NUM_W, lineHeight: `${Math.min(heights[i], ROW_H)}px`, textAlign: 'center', fontSize: 11.5, color: inS ? '#a06a12' : 'var(--k-9ca3af)', background: inS ? 'var(--k-fdf6e9)' : undefined, borderBottom: i === frozen - 1 ? '2px solid var(--k-d1d5db)' : '1px solid var(--k-d1d5db)', boxSizing: 'border-box', cursor: movable(r) ? 'grab' : 'pointer' }}>{r + 1}
+        {(hoverRow === r || (R.r1 === R.r2 && R.r1 === r)) && movable(r) && (<>
+          <span role="button" aria-label="Move row up" title="Move row up" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); moveRowBy(r, -1); }} onClick={e => e.stopPropagation()} style={{ position: 'absolute', left: 0, top: 0, width: 13, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>▲</span>
+          <span role="button" aria-label="Move row down" title="Move row down" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); moveRowBy(r, 1); }} onClick={e => e.stopPropagation()} style={{ position: 'absolute', right: 0, top: 0, width: 13, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>▼</span>
+        </>)}
+        <span onMouseDown={e => beginRowResize(r, e)} onDoubleClick={e => { e.stopPropagation(); tx(() => extMap(ydoc).delete(`${tabId}|rh|${r}`)); }} title="Drag to change the row height, double-click to reset" style={{ position: 'absolute', left: 0, right: 0, bottom: -3, height: 7, cursor: 'row-resize', zIndex: 2 }} />
+      </div>
+    );
+  };
   const menuBar = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 1, padding: isMobile ? '4px 8px 0' : 0, overflowX: 'auto', flexWrap: 'nowrap' }}>
       <Pop className="sx-mb" title="File" label="File">
@@ -1651,20 +1666,11 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
         {/* row numbers */}
         <div style={{ position: 'absolute', top: HEAD_H, left: 0, width: NUM_W, bottom: 0, overflow: 'hidden', zIndex: 4, background: 'var(--k-f3f4f6)', borderRight: '1px solid var(--k-d1d5db)', boxSizing: 'border-box' }}>
           <div style={{ position: 'relative', height: tops[nRows], transform: `translateY(${-scroll.top}px)` }}>
-            {visI(firstI, lastI).map(i => { const r = rowAt(i); const inS = r >= R.r1 && r <= R.r2; return (
-              <div key={r} onMouseDown={e => beginRowDrag(r, e)} onMouseEnter={() => setHoverRow(r)} onMouseLeave={() => setHoverRow(h => (h === r ? null : h))} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
-                onContextMenu={e => { e.preventDefault(); e.stopPropagation(); if (!inS) setSel({ r, c: 0, r2: r, c2: ncols - 1 }); setCtx({ x: e.clientX, y: e.clientY, r, c: 0, head: 'row' }); }}
-                style={{ position: 'absolute', top: tops[i], height: heights[i], width: NUM_W, lineHeight: `${Math.min(heights[i], ROW_H)}px`, textAlign: 'center', fontSize: 11.5, color: inS ? '#a06a12' : 'var(--k-9ca3af)', background: inS ? 'var(--k-fdf6e9)' : undefined, borderBottom: '1px solid var(--k-d1d5db)', boxSizing: 'border-box', cursor: movable(r) ? 'grab' : 'pointer' }}>{r + 1}
-                {(hoverRow === r || (R.r1 === R.r2 && R.r1 === r)) && movable(r) && (<>
-                  <span role="button" aria-label="Move row up" title="Move row up" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); moveRowBy(r, -1); }} onClick={e => e.stopPropagation()} style={{ position: 'absolute', left: 0, top: 0, width: 13, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>▲</span>
-                  <span role="button" aria-label="Move row down" title="Move row down" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); moveRowBy(r, 1); }} onClick={e => e.stopPropagation()} style={{ position: 'absolute', right: 0, top: 0, width: 13, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>▼</span>
-                </>)}
-                <span onMouseDown={e => beginRowResize(r, e)} onDoubleClick={e => { e.stopPropagation(); tx(() => extMap(ydoc).delete(`${tabId}|rh|${r}`)); }} title="Drag to change the row height, double-click to reset" style={{ position: 'absolute', left: 0, right: 0, bottom: -3, height: 7, cursor: 'row-resize', zIndex: 2 }} />
-              </div>); })}
+            {visI(firstI, lastI).map(rowNum)}
           </div>
           {frozen > 0 && (
             <div style={{ position: 'absolute', top: 0, left: 0, width: NUM_W, height: frozenH, background: 'var(--k-f3f4f6)', zIndex: 2 }}>
-              {visI(0, Math.min(frozen, nRows) - 1).map(i => <div key={i} style={{ position: 'absolute', top: tops[i], height: heights[i], width: NUM_W, lineHeight: `${Math.min(heights[i], ROW_H)}px`, textAlign: 'center', fontSize: 11.5, color: 'var(--k-9ca3af)', borderBottom: i === frozen - 1 ? '2px solid var(--k-d1d5db)' : '1px solid var(--k-d1d5db)', boxSizing: 'border-box' }}>{rowAt(i) + 1}</div>)}
+              {visI(0, Math.min(frozen, nRows) - 1).map(rowNum)}
             </div>
           )}
         </div>
