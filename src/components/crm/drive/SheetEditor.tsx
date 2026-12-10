@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as Y from 'yjs';
 import { fromBase64, toBase64 } from 'lib0/buffer';
 import { createClient } from '@/lib/supabase/client';
@@ -77,6 +78,7 @@ export default function SheetWorkspace({ doc, initialState, authToken, user, isM
   const [panel, setPanel] = useState<null | 'activity' | 'comments'>(null);
   const [comments, setComments] = useState<DriveComment[]>([]);
   const commentsReload = useRef<() => Promise<void>>(async () => {});
+  const [menuSlot, setMenuSlot] = useState<HTMLDivElement | null>(null);   // desktop: the grid draws its menus up in the title row
   const [cTarget, setCTarget] = useState<{ tabId: string; r: number; c: number } | null>(null);
   const [jump, setJump] = useState<{ tabId: string; r: number; c: number; n: number } | null>(null);
   const [history, setHistory] = useState(false);
@@ -239,18 +241,22 @@ export default function SheetWorkspace({ doc, initialState, authToken, user, isM
 
   return (
     <Frame isMobile={isMobile}>
-      <header style={{ display: 'flex', alignItems: 'center', flexWrap: isMobile ? 'wrap' : 'nowrap', rowGap: isMobile ? 4 : 0, gap: isMobile ? 4 : 12, padding: isMobile ? '8px 10px' : '8px 18px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
+      {/* On a computer the title and the menus share one row, so the sheet gets the height. Narrower than 1360px the menus drop under the title. */}
+      <style>{`@media (max-width:1359px){.sx-menuslot{order:1;flex-basis:100%!important}.sx-title{width:44vw!important}}`}</style>
+      <header style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: isMobile ? 4 : 0, columnGap: isMobile ? 4 : 8, padding: isMobile ? '8px 10px' : '3px 10px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
         <button type="button" onClick={onClose} aria-label="Back to Docs" style={{ ...iconBtn(isMobile), fontSize: 18 }}>←</button>
-        <div style={{ flex: isMobile ? '1 1 calc(100% - 56px)' : 1, minWidth: 0 }}>
-          <input value={title} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} onChange={e => onTitleInput(e.target.value)} aria-label="Spreadsheet title" maxLength={300}
-            style={{ width: '100%', border: '1px solid transparent', borderRadius: 6, background: 'transparent', fontSize: isMobile ? 16 : 17, fontWeight: 600, color: 'var(--k-1a1a1a)', padding: '3px 6px', fontFamily: "'DM Sans',sans-serif", textOverflow: 'ellipsis' }}
+        <div style={{ flex: isMobile ? '1 1 calc(100% - 56px)' : '0 1 auto', minWidth: 0, display: isMobile ? 'block' : 'flex', alignItems: 'center', gap: 4 }}>
+          <input value={title} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} onChange={e => onTitleInput(e.target.value)} aria-label="Spreadsheet title" maxLength={300} title={title} className={isMobile ? undefined : 'sx-title'}
+            style={{ width: isMobile ? '100%' : `min(${Math.min(46, Math.max(14, title.length + 2))}ch, 24vw)`, minWidth: 0, minHeight: isMobile ? undefined : 30, height: isMobile ? undefined : 30, border: '1px solid transparent', borderRadius: 6, background: 'transparent', fontSize: isMobile ? 16 : 15, fontWeight: 600, color: 'var(--k-1a1a1a)', padding: '3px 6px', fontFamily: "'DM Sans',sans-serif", textOverflow: 'ellipsis' }}
             onFocus={e => (e.currentTarget.style.borderColor = 'var(--k-d1d5db)')} onBlur={e => { e.currentTarget.style.borderColor = 'transparent'; void saveTitle(); }} />
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11.5, color: 'var(--k-9ca3af)', padding: '0 6px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11.5, color: 'var(--k-9ca3af)', padding: '0 6px', flexWrap: isMobile ? 'wrap' : 'nowrap', whiteSpace: 'nowrap', flexShrink: 0 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: dot }} />{statusLabel}</span>
             <span style={{ color: save === 'error' ? 'var(--k-dc2626)' : undefined }}>{saveLabel}</span>
             {doc.visibility === 'private' && <span>🔒 Private</span>}
           </div>
         </div>
+        {!isMobile && <div ref={setMenuSlot} className="sx-menuslot" style={{ flex: '1 1 600px', minWidth: 0 }} />}
+        <div style={{ display: isMobile ? 'contents' : 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0 }}>
           {[me, ...peers].slice(0, 5).map((p, i) => (
             <span key={i} title={i === 0 ? `${p.name} (you)` : p.name}
@@ -266,6 +272,7 @@ export default function SheetWorkspace({ doc, initialState, authToken, user, isM
           style={{ ...btnStyle(isMobile), padding: isMobile ? '0 8px' : '0 10px', background: panel === 'activity' ? 'var(--k-fdf6e9)' : 'var(--k-fff)' }}>📜</button>
         <button type="button" onClick={() => setHistory(true)} aria-label="Version history" title="Version history" style={{ ...btnStyle(isMobile), padding: isMobile ? '0 8px' : '0 10px' }}>🕘</button>
         {onShare && <button type="button" onClick={() => onShare({ ...doc, title })} style={{ ...btnStyle(isMobile), background: '#c9922c', color: '#fff', border: 'none' }}>Share</button>}
+        </div>
       </header>
       {status === 'denied' && (
         <div style={{ background: 'var(--k-fffbeb)', color: 'var(--k-92400e)', padding: '8px 16px', fontSize: 13, borderBottom: '1px solid var(--k-fde68a)' }}>
@@ -273,7 +280,7 @@ export default function SheetWorkspace({ doc, initialState, authToken, user, isM
         </div>
       )}
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-        {handle ? <Grid handle={handle} me={me} userId={user.id} isAdmin={isAdmin} onHistory={() => setHistory(true)} peers={peers} isMobile={isMobile} docId={doc.id} isPrivate={doc.visibility === 'private'} authToken={authToken} title={title} onToast={onToast} cellComments={cellComments} onCommentAt={commentAt} commentsOpen={panel === 'comments'} jump={jump} onShiftComments={shiftComments} onSwapComments={swapComments} />
+        {handle ? <Grid handle={handle} me={me} userId={user.id} isAdmin={isAdmin} onHistory={() => setHistory(true)} peers={peers} isMobile={isMobile} docId={doc.id} isPrivate={doc.visibility === 'private'} authToken={authToken} title={title} onToast={onToast} cellComments={cellComments} onCommentAt={commentAt} commentsOpen={panel === 'comments'} jump={jump} onShiftComments={shiftComments} onSwapComments={swapComments} menuSlot={menuSlot} />
           : <div style={{ padding: 28, color: 'var(--k-9ca3af)' }}>Connecting…</div>}
         {panel === 'comments' && handle && (
           <CellCommentsPanel docId={doc.id} authToken={authToken} me={user} people={people} isMobile={isMobile} isAdmin={isAdmin} onToast={onToast} onClose={() => setPanel(null)}
@@ -333,7 +340,7 @@ const moveKeys = (m: Y.Map<unknown>, axis: 'row' | 'col', at: number, delta: 1 |
   for (const [, to, v] of moves) if (to) m.set(to, v);
 };
 
-function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, authToken, title, onToast, onHistory, cellComments, onCommentAt, commentsOpen, jump, onShiftComments, onSwapComments }: { handle: CollabHandle; me: Peer; userId: string; isAdmin: boolean; onHistory: () => void; peers: Peer[]; isMobile: boolean; docId: string; isPrivate?: boolean; authToken?: string; title: string; onToast: (m: string) => void; cellComments: Map<string, number>; onCommentAt: (t: { tabId: string; r: number; c: number }, follow?: boolean) => void; commentsOpen: boolean; jump: { tabId: string; r: number; c: number; n: number } | null; onShiftComments: (tabId: string, axis: 'row' | 'col', at: number, delta: 1 | -1) => void; onSwapComments: (tabId: string, axis: 'row' | 'col', a: number, b: number) => void }) {
+function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, authToken, title, onToast, onHistory, cellComments, onCommentAt, commentsOpen, jump, onShiftComments, onSwapComments, menuSlot }: { menuSlot: HTMLDivElement | null; handle: CollabHandle; me: Peer; userId: string; isAdmin: boolean; onHistory: () => void; peers: Peer[]; isMobile: boolean; docId: string; isPrivate?: boolean; authToken?: string; title: string; onToast: (m: string) => void; cellComments: Map<string, number>; onCommentAt: (t: { tabId: string; r: number; c: number }, follow?: boolean) => void; commentsOpen: boolean; jump: { tabId: string; r: number; c: number; n: number } | null; onShiftComments: (tabId: string, axis: 'row' | 'col', at: number, delta: 1 | -1) => void; onSwapComments: (tabId: string, axis: 'row' | 'col', a: number, b: number) => void }) {
   const ydoc = handle.ydoc;
   const [version, bump] = useReducer((n: number) => n + 1, 0);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -1307,162 +1314,165 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
     { group: 'Help', label: 'Keyboard shortcuts', run: () => setHelpDlg('keys') }, { group: 'Help', label: 'Function list', run: () => setHelpDlg('funcs') },
   ] : [];
   if (!tab) return <div style={{ padding: 28, color: 'var(--k-9ca3af)' }}>Opening…</div>;
+  const menuBar = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 1, padding: isMobile ? '4px 8px 0' : 0, overflowX: 'auto', flexWrap: 'nowrap' }}>
+      <Pop className="sx-mb" title="File" label="File">
+        {close => (<>
+          <Item hint="Ctrl+P" onClick={() => { printTab(); close(); }}>Print or save as PDF</Item>
+          <Item onClick={() => { void downloadPdf(); close(); }}>Download as PDF</Item>
+          <Divider />
+          <Item onClick={() => { void download('csv'); close(); }}>Download this tab as CSV</Item>
+          <Item onClick={() => { void download('xlsx'); close(); }}>Download as Excel (.xlsx)</Item>
+          <Divider />
+          <Item onClick={() => { onHistory(); close(); }}>Version history</Item>
+        </>)}
+      </Pop>
+      <Pop className="sx-mb" title="Edit" label="Edit">
+        {close => (<>
+          <Item hint="Ctrl+Z" onClick={() => { undo.undo(); close(); }}>Undo</Item>
+          <Item hint="Ctrl+Y" onClick={() => { undo.redo(); close(); }}>Redo</Item>
+          <Divider />
+          <Item hint="Ctrl+X" onClick={() => { const t = doCopy(true); void navigator.clipboard?.writeText(t).catch(() => {}); close(); }}>Cut</Item>
+          <Item hint="Ctrl+C" onClick={() => { const t = doCopy(false); void navigator.clipboard?.writeText(t).catch(() => {}); close(); }}>Copy</Item>
+          <Item hint="Ctrl+V" onClick={() => { close(); void navigator.clipboard?.readText().then(paste).catch(() => onToast('Use Ctrl+V to paste — the browser blocked reading the clipboard')); }}>Paste</Item>
+          <Divider />
+          <Item hint="Ctrl+F" onClick={() => { setFind({ q: '', rep: '', idx: 0, replace: false }); close(); }}>Find and replace</Item>
+          <Item hint="Ctrl+D" onClick={() => { fillDir('down'); close(); }}>Fill down</Item>
+          <Item hint="Ctrl+R" onClick={() => { fillDir('right'); close(); }}>Fill right</Item>
+          <Divider />
+          <MenuLabel>Move</MenuLabel>
+          <Item hint="Alt+↑" disabled={!movable(R.r1) || R.r1 !== R.r2} onClick={() => { moveRowBy(R.r1, -1); close(); }}>Move row up</Item>
+          <Item hint="Alt+↓" disabled={!movable(R.r1) || R.r1 !== R.r2} onClick={() => { moveRowBy(R.r1, 1); close(); }}>Move row down</Item>
+          <Item hint="Alt+←" disabled={!movableCol(R.c1) || R.c1 !== R.c2} onClick={() => { moveColBy(R.c1, -1); close(); }}>Move column left</Item>
+          <Item hint="Alt+→" disabled={!movableCol(R.c1) || R.c1 !== R.c2} onClick={() => { moveColBy(R.c1, 1); close(); }}>Move column right</Item>
+          <Divider />
+          <Item hint="Delete" onClick={() => { clearRange(); close(); }}>Clear contents</Item>
+          <Item onClick={() => { clearFormat(); close(); }}>Clear formatting</Item>
+        </>)}
+      </Pop>
+      <Pop className="sx-mb" title="View" label="View">
+        {close => (<>
+          <MenuLabel>Freeze</MenuLabel>
+          <Item checked={frozen === 0} onClick={() => { tx(() => tab.map.set('frozen', 0)); close(); }}>No frozen rows</Item>
+          <Item checked={frozen === 1} onClick={() => { tx(() => tab.map.set('frozen', 1)); close(); }}>1 row</Item>
+          <Item checked={frozen === 2} onClick={() => { tx(() => tab.map.set('frozen', 2)); close(); }}>2 rows</Item>
+          <Item onClick={() => { tx(() => tab.map.set('frozen', sel.r + 1)); close(); }}>Up to row {sel.r + 1}</Item>
+          <Item checked={fc === 0} onClick={() => { tx(() => tab.map.set('frozenCols', 0)); close(); }}>No frozen columns</Item>
+          <Item checked={fc === 1} onClick={() => { tx(() => tab.map.set('frozenCols', 1)); close(); }}>1 column</Item>
+          <Item checked={fc === 2} onClick={() => { tx(() => tab.map.set('frozenCols', 2)); close(); }}>2 columns</Item>
+          <Item onClick={() => { tx(() => tab.map.set('frozenCols', sel.c + 1)); close(); }}>Up to column {colName(sel.c)}</Item>
+          <Divider />
+          <Item checked={filtersOn} onClick={() => { setFiltersOn(o => !o); setFilters({}); setCondFilters({}); close(); }}>Filter</Item>
+          <Item checked={bandOn} onClick={() => { toggleBand(); close(); }}>Alternating row colors</Item>
+          <Divider />
+          <Item onClick={() => { hide('row'); close(); }}>Hide row{R.r2 > R.r1 ? 's' : ''} {R.r1 + 1}{R.r2 > R.r1 ? `–${R.r2 + 1}` : ''}</Item>
+          <Item onClick={() => { hide('col'); close(); }}>Hide column{R.c2 > R.c1 ? 's' : ''} {colName(R.c1)}{R.c2 > R.c1 ? `–${colName(R.c2)}` : ''}</Item>
+          <Item disabled={!hiddenCount} onClick={() => { unhideAll(); close(); }}>Show hidden rows and columns{hiddenCount ? ` (${hiddenCount})` : ''}</Item>
+          <Divider />
+          <MenuLabel>Zoom</MenuLabel>
+          {[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map(z => <Item key={z} checked={z === Z} onClick={() => { setZoom(z); close(); }}>{Math.round(z * 100)}%</Item>)}
+        </>)}
+      </Pop>
+      <Pop className="sx-mb" title="Insert" label="Insert">
+        {close => (<>
+          <Item onClick={() => { insertMany('row', R.r1, R.r2 - R.r1 + 1); close(); }}>Row above</Item>
+          <Item onClick={() => { insertMany('row', R.r2 + 1, R.r2 - R.r1 + 1); close(); }}>Row below</Item>
+          <Item onClick={() => { insertMany('col', R.c1, R.c2 - R.c1 + 1); close(); }}>Column left</Item>
+          <Item onClick={() => { insertMany('col', R.c2 + 1, R.c2 - R.c1 + 1); close(); }}>Column right</Item>
+          <Divider />
+          <Item onClick={() => { setChartEdit(null); setDlg('chart'); close(); }}>Chart…</Item>
+          <Item onClick={() => { setPivotDlg({}); close(); }}>Pivot table…</Item>
+          <Item onClick={() => { setDlg('valid'); close(); }}>Dropdown or checkbox…</Item>
+          <Item hint="Ctrl+Alt+M" onClick={() => { onCommentAt({ tabId, r: sel.r, c: sel.c }); close(); }}>Comment…</Item>
+          <Item onClick={() => { setDlg('note'); close(); }}>{selNote ? 'Edit note…' : 'Note…'}</Item>
+          <Item onClick={() => { if (tab && canEditCell(R.r1, R.c2 + 1)) setCell(R.r1, R.c2 + 1, `=SPARKLINE(${rangeLabel({ r1: R.r1, c1: R.c1, r2: R.r2, c2: R.c2 })})`); close(); }}>Mini chart (sparkline) in the next cell</Item>
+          <Item onClick={() => { setImportDlg(true); close(); }}>Data from another spreadsheet…</Item>
+          <Divider />
+          <Item onClick={() => { addTab(); close(); }}>New tab</Item>
+          <Divider />
+          <Item danger onClick={() => { deleteMany('row', R.r1, R.r2); close(); }}>Delete row{R.r2 > R.r1 ? 's' : ''}</Item>
+          <Item danger onClick={() => { deleteMany('col', R.c1, R.c2); close(); }}>Delete column{R.c2 > R.c1 ? 's' : ''}</Item>
+        </>)}
+      </Pop>
+      <Pop className="sx-mb" title="Format" label="Format">
+        {close => (<>
+          <MenuLabel>Number</MenuLabel>
+          {([[undefined, 'Automatic'], ['num', 'Number  1,234.56'], ['cur', 'Currency  $1,234.56'], ['pct', 'Percent  12%'], ['date', 'Date  10/14/2026'], ['text', 'Plain text']] as Array<[CellFmt['nf'], string]>).map(([nf, label]) => (
+            <Item key={label} checked={(cur.nf ?? undefined) === nf} onClick={() => { applyFmt({ nf: nf ?? null, dp: null }); close(); }}>{label}</Item>
+          ))}
+          <Divider />
+          <MenuLabel>Text</MenuLabel>
+          <Item hint="Ctrl+B" checked={boldOn} onClick={() => { toggleBold(); close(); }}>Bold</Item>
+          <Item hint="Ctrl+I" checked={!!cur.i} onClick={() => { toggleFmt('i'); close(); }}>Italic</Item>
+          <Item hint="Ctrl+U" checked={!!cur.u} onClick={() => { toggleFmt('u'); close(); }}>Underline</Item>
+          <Item hint="Ctrl+Shift+X" checked={!!cur.s} onClick={() => { toggleFmt('s'); close(); }}>Strikethrough</Item>
+          <Divider />
+          <MenuLabel>Alignment</MenuLabel>
+          <Item checked={cur.al === 'l'} onClick={() => { applyFmt({ al: 'l' }); close(); }}>Left</Item>
+          <Item checked={cur.al === 'c'} onClick={() => { applyFmt({ al: 'c' }); close(); }}>Center</Item>
+          <Item checked={cur.al === 'r'} onClick={() => { applyFmt({ al: 'r' }); close(); }}>Right</Item>
+          <Item checked={!!cur.wr} onClick={() => { toggleWrap(); close(); }}>Wrap text</Item>
+          <Item onClick={() => { toggleMerge(); close(); }}>{merges.some(m => !(m.r2 < R.r1 || m.r1 > R.r2 || m.c2 < R.c1 || m.c1 > R.c2)) ? 'Unmerge cells' : 'Merge cells'}</Item>
+          <Divider />
+          <MenuLabel>Borders</MenuLabel>
+          <Item onClick={() => { setBorders('all'); close(); }}>All borders</Item>
+          <Item onClick={() => { setBorders('outer'); close(); }}>Outer border</Item>
+          <Item onClick={() => { setBorders('none'); close(); }}>No borders</Item>
+          <Divider />
+          <Item onClick={() => { setDlg('cond'); close(); }}>Conditional formatting…</Item>
+          <Item checked={bandOn} onClick={() => { toggleBand(); close(); }}>Alternating row colors</Item>
+          <Item onClick={() => { clearFormat(); close(); }}>Clear formatting</Item>
+        </>)}
+      </Pop>
+      <Pop className="sx-mb" title="Data" label="Data">
+        {close => (<>
+          <Item onClick={() => { sortBy(sel.c, 1); close(); }}>Sort sheet by {colName(sel.c)}, A → Z</Item>
+          <Item onClick={() => { sortBy(sel.c, -1); close(); }}>Sort sheet by {colName(sel.c)}, Z → A</Item>
+          <Item checked={filtersOn} onClick={() => { setFiltersOn(o => !o); setFilters({}); setCondFilters({}); close(); }}>Filter</Item>
+          <Divider />
+          <Item onClick={() => { openSendToCrm(); close(); }}>Send rows to the CRM…</Item>
+          <Item onClick={() => { setDlg('valid'); close(); }}>Data validation (dropdown, checkbox, rules)…</Item>
+          <Item onClick={() => { setDlg('protect'); close(); }}>Protect range…{locks.length ? ` (${locks.length})` : ''}</Item>
+          <Item onClick={() => { setPivotDlg({}); close(); }}>Pivot table…</Item>
+          <Item onClick={() => { setImportDlg(true); close(); }}>Import from another spreadsheet…</Item>
+          <Divider />
+          <MenuLabel>Clean up (selected cells)</MenuLabel>
+          <Item onClick={() => { trimSel(); close(); }}>Trim extra spaces</Item>
+          <Item onClick={() => { caseSel('upper'); close(); }}>UPPERCASE</Item>
+          <Item onClick={() => { caseSel('lower'); close(); }}>lowercase</Item>
+          <Item onClick={() => { caseSel('proper'); close(); }}>Capitalize Each Word</Item>
+          <Item onClick={() => { numbersSel(); close(); }}>Turn text into numbers ($1,200 → 1200)</Item>
+          <Item onClick={() => { setCleanDlg('split'); close(); }}>Split text into columns…</Item>
+          <Item onClick={() => { highlightDuplicates(); close(); }}>Highlight duplicate rows</Item>
+          <Item onClick={() => { setCleanDlg('dedupe'); close(); }}>Remove duplicate rows…</Item>
+          {hasFeed && <><Divider /><Item onClick={() => { void refreshFeed(false); close(); }}>Refresh from the CRM</Item></>}
+          {hasFeed && !!(tab?.map.get('feedOrder') || tab?.map.get('feedColOrder')) && <Item onClick={() => { tx(() => { tab?.map.delete('feedOrder'); tab?.map.delete('feedColOrder'); }); void refreshFeed(false); close(); }}>Automatic row &amp; column order (undo my moves)</Item>}
+        </>)}
+      </Pop>
+      <Pop className="sx-mb" title="Help" label="Help">
+        {close => (<>
+          <Item hint="Alt+/" onClick={() => { setPalette(true); close(); }}>Search the menus</Item>
+          <Item onClick={() => { setHelpDlg('keys'); close(); }}>Keyboard shortcuts</Item>
+          <Item onClick={() => { setHelpDlg('funcs'); close(); }}>Function list</Item>
+        </>)}
+      </Pop>
+      <span style={{ flex: 1, minWidth: 8 }} />
+      {hasFeed && <button type="button" className="sx-gold" disabled={refreshing} onClick={() => void refreshFeed(false)} title="Pull the latest from the CRM into the live columns"><Ico n="refresh" size={15} />{refreshing ? 'Refreshing…' : isMobile ? 'Refresh' : 'Refresh from CRM'}</button>}
+      <Pop className="sx-btn" title="Zoom" label={<><Ico n="zoom" size={16} />{Math.round(Z * 100)}%</>} align="right">
+        {close => (<>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map(z => <Item key={z} checked={z === Z} onClick={() => { setZoom(z); close(); }}>{Math.round(z * 100)}%</Item>)}</>)}
+      </Pop>
+      <Pop className="sx-btn" title="Download" label={<Ico n="download" />} align="right">
+        {close => (<><Item onClick={() => { void download('csv'); close(); }}>This tab as CSV</Item><Item onClick={() => { void download('xlsx'); close(); }}>Whole spreadsheet as Excel (.xlsx)</Item></>)}
+      </Pop>
+    </div>
+  );
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', background: 'var(--k-fff)' }}>
       <style>{SHEET_CSS}</style>
-      {/* menu bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 1, padding: isMobile ? '4px 8px 0' : '4px 10px 0', overflowX: 'auto', flexWrap: 'nowrap' }}>
-        <Pop className="sx-mb" title="File" label="File">
-          {close => (<>
-            <Item hint="Ctrl+P" onClick={() => { printTab(); close(); }}>Print or save as PDF</Item>
-            <Item onClick={() => { void downloadPdf(); close(); }}>Download as PDF</Item>
-            <Divider />
-            <Item onClick={() => { void download('csv'); close(); }}>Download this tab as CSV</Item>
-            <Item onClick={() => { void download('xlsx'); close(); }}>Download as Excel (.xlsx)</Item>
-            <Divider />
-            <Item onClick={() => { onHistory(); close(); }}>Version history</Item>
-          </>)}
-        </Pop>
-        <Pop className="sx-mb" title="Edit" label="Edit">
-          {close => (<>
-            <Item hint="Ctrl+Z" onClick={() => { undo.undo(); close(); }}>Undo</Item>
-            <Item hint="Ctrl+Y" onClick={() => { undo.redo(); close(); }}>Redo</Item>
-            <Divider />
-            <Item hint="Ctrl+X" onClick={() => { const t = doCopy(true); void navigator.clipboard?.writeText(t).catch(() => {}); close(); }}>Cut</Item>
-            <Item hint="Ctrl+C" onClick={() => { const t = doCopy(false); void navigator.clipboard?.writeText(t).catch(() => {}); close(); }}>Copy</Item>
-            <Item hint="Ctrl+V" onClick={() => { close(); void navigator.clipboard?.readText().then(paste).catch(() => onToast('Use Ctrl+V to paste — the browser blocked reading the clipboard')); }}>Paste</Item>
-            <Divider />
-            <Item hint="Ctrl+F" onClick={() => { setFind({ q: '', rep: '', idx: 0, replace: false }); close(); }}>Find and replace</Item>
-            <Item hint="Ctrl+D" onClick={() => { fillDir('down'); close(); }}>Fill down</Item>
-            <Item hint="Ctrl+R" onClick={() => { fillDir('right'); close(); }}>Fill right</Item>
-            <Divider />
-            <MenuLabel>Move</MenuLabel>
-            <Item hint="Alt+↑" disabled={!movable(R.r1) || R.r1 !== R.r2} onClick={() => { moveRowBy(R.r1, -1); close(); }}>Move row up</Item>
-            <Item hint="Alt+↓" disabled={!movable(R.r1) || R.r1 !== R.r2} onClick={() => { moveRowBy(R.r1, 1); close(); }}>Move row down</Item>
-            <Item hint="Alt+←" disabled={!movableCol(R.c1) || R.c1 !== R.c2} onClick={() => { moveColBy(R.c1, -1); close(); }}>Move column left</Item>
-            <Item hint="Alt+→" disabled={!movableCol(R.c1) || R.c1 !== R.c2} onClick={() => { moveColBy(R.c1, 1); close(); }}>Move column right</Item>
-            <Divider />
-            <Item hint="Delete" onClick={() => { clearRange(); close(); }}>Clear contents</Item>
-            <Item onClick={() => { clearFormat(); close(); }}>Clear formatting</Item>
-          </>)}
-        </Pop>
-        <Pop className="sx-mb" title="View" label="View">
-          {close => (<>
-            <MenuLabel>Freeze</MenuLabel>
-            <Item checked={frozen === 0} onClick={() => { tx(() => tab.map.set('frozen', 0)); close(); }}>No frozen rows</Item>
-            <Item checked={frozen === 1} onClick={() => { tx(() => tab.map.set('frozen', 1)); close(); }}>1 row</Item>
-            <Item checked={frozen === 2} onClick={() => { tx(() => tab.map.set('frozen', 2)); close(); }}>2 rows</Item>
-            <Item onClick={() => { tx(() => tab.map.set('frozen', sel.r + 1)); close(); }}>Up to row {sel.r + 1}</Item>
-            <Item checked={fc === 0} onClick={() => { tx(() => tab.map.set('frozenCols', 0)); close(); }}>No frozen columns</Item>
-            <Item checked={fc === 1} onClick={() => { tx(() => tab.map.set('frozenCols', 1)); close(); }}>1 column</Item>
-            <Item checked={fc === 2} onClick={() => { tx(() => tab.map.set('frozenCols', 2)); close(); }}>2 columns</Item>
-            <Item onClick={() => { tx(() => tab.map.set('frozenCols', sel.c + 1)); close(); }}>Up to column {colName(sel.c)}</Item>
-            <Divider />
-            <Item checked={filtersOn} onClick={() => { setFiltersOn(o => !o); setFilters({}); setCondFilters({}); close(); }}>Filter</Item>
-            <Item checked={bandOn} onClick={() => { toggleBand(); close(); }}>Alternating row colors</Item>
-            <Divider />
-            <Item onClick={() => { hide('row'); close(); }}>Hide row{R.r2 > R.r1 ? 's' : ''} {R.r1 + 1}{R.r2 > R.r1 ? `–${R.r2 + 1}` : ''}</Item>
-            <Item onClick={() => { hide('col'); close(); }}>Hide column{R.c2 > R.c1 ? 's' : ''} {colName(R.c1)}{R.c2 > R.c1 ? `–${colName(R.c2)}` : ''}</Item>
-            <Item disabled={!hiddenCount} onClick={() => { unhideAll(); close(); }}>Show hidden rows and columns{hiddenCount ? ` (${hiddenCount})` : ''}</Item>
-            <Divider />
-            <MenuLabel>Zoom</MenuLabel>
-            {[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map(z => <Item key={z} checked={z === Z} onClick={() => { setZoom(z); close(); }}>{Math.round(z * 100)}%</Item>)}
-          </>)}
-        </Pop>
-        <Pop className="sx-mb" title="Insert" label="Insert">
-          {close => (<>
-            <Item onClick={() => { insertMany('row', R.r1, R.r2 - R.r1 + 1); close(); }}>Row above</Item>
-            <Item onClick={() => { insertMany('row', R.r2 + 1, R.r2 - R.r1 + 1); close(); }}>Row below</Item>
-            <Item onClick={() => { insertMany('col', R.c1, R.c2 - R.c1 + 1); close(); }}>Column left</Item>
-            <Item onClick={() => { insertMany('col', R.c2 + 1, R.c2 - R.c1 + 1); close(); }}>Column right</Item>
-            <Divider />
-            <Item onClick={() => { setChartEdit(null); setDlg('chart'); close(); }}>Chart…</Item>
-            <Item onClick={() => { setPivotDlg({}); close(); }}>Pivot table…</Item>
-            <Item onClick={() => { setDlg('valid'); close(); }}>Dropdown or checkbox…</Item>
-            <Item hint="Ctrl+Alt+M" onClick={() => { onCommentAt({ tabId, r: sel.r, c: sel.c }); close(); }}>Comment…</Item>
-            <Item onClick={() => { setDlg('note'); close(); }}>{selNote ? 'Edit note…' : 'Note…'}</Item>
-            <Item onClick={() => { if (tab && canEditCell(R.r1, R.c2 + 1)) setCell(R.r1, R.c2 + 1, `=SPARKLINE(${rangeLabel({ r1: R.r1, c1: R.c1, r2: R.r2, c2: R.c2 })})`); close(); }}>Mini chart (sparkline) in the next cell</Item>
-            <Item onClick={() => { setImportDlg(true); close(); }}>Data from another spreadsheet…</Item>
-            <Divider />
-            <Item onClick={() => { addTab(); close(); }}>New tab</Item>
-            <Divider />
-            <Item danger onClick={() => { deleteMany('row', R.r1, R.r2); close(); }}>Delete row{R.r2 > R.r1 ? 's' : ''}</Item>
-            <Item danger onClick={() => { deleteMany('col', R.c1, R.c2); close(); }}>Delete column{R.c2 > R.c1 ? 's' : ''}</Item>
-          </>)}
-        </Pop>
-        <Pop className="sx-mb" title="Format" label="Format">
-          {close => (<>
-            <MenuLabel>Number</MenuLabel>
-            {([[undefined, 'Automatic'], ['num', 'Number  1,234.56'], ['cur', 'Currency  $1,234.56'], ['pct', 'Percent  12%'], ['date', 'Date  10/14/2026'], ['text', 'Plain text']] as Array<[CellFmt['nf'], string]>).map(([nf, label]) => (
-              <Item key={label} checked={(cur.nf ?? undefined) === nf} onClick={() => { applyFmt({ nf: nf ?? null, dp: null }); close(); }}>{label}</Item>
-            ))}
-            <Divider />
-            <MenuLabel>Text</MenuLabel>
-            <Item hint="Ctrl+B" checked={boldOn} onClick={() => { toggleBold(); close(); }}>Bold</Item>
-            <Item hint="Ctrl+I" checked={!!cur.i} onClick={() => { toggleFmt('i'); close(); }}>Italic</Item>
-            <Item hint="Ctrl+U" checked={!!cur.u} onClick={() => { toggleFmt('u'); close(); }}>Underline</Item>
-            <Item hint="Ctrl+Shift+X" checked={!!cur.s} onClick={() => { toggleFmt('s'); close(); }}>Strikethrough</Item>
-            <Divider />
-            <MenuLabel>Alignment</MenuLabel>
-            <Item checked={cur.al === 'l'} onClick={() => { applyFmt({ al: 'l' }); close(); }}>Left</Item>
-            <Item checked={cur.al === 'c'} onClick={() => { applyFmt({ al: 'c' }); close(); }}>Center</Item>
-            <Item checked={cur.al === 'r'} onClick={() => { applyFmt({ al: 'r' }); close(); }}>Right</Item>
-            <Item checked={!!cur.wr} onClick={() => { toggleWrap(); close(); }}>Wrap text</Item>
-            <Item onClick={() => { toggleMerge(); close(); }}>{merges.some(m => !(m.r2 < R.r1 || m.r1 > R.r2 || m.c2 < R.c1 || m.c1 > R.c2)) ? 'Unmerge cells' : 'Merge cells'}</Item>
-            <Divider />
-            <MenuLabel>Borders</MenuLabel>
-            <Item onClick={() => { setBorders('all'); close(); }}>All borders</Item>
-            <Item onClick={() => { setBorders('outer'); close(); }}>Outer border</Item>
-            <Item onClick={() => { setBorders('none'); close(); }}>No borders</Item>
-            <Divider />
-            <Item onClick={() => { setDlg('cond'); close(); }}>Conditional formatting…</Item>
-            <Item checked={bandOn} onClick={() => { toggleBand(); close(); }}>Alternating row colors</Item>
-            <Item onClick={() => { clearFormat(); close(); }}>Clear formatting</Item>
-          </>)}
-        </Pop>
-        <Pop className="sx-mb" title="Data" label="Data">
-          {close => (<>
-            <Item onClick={() => { sortBy(sel.c, 1); close(); }}>Sort sheet by {colName(sel.c)}, A → Z</Item>
-            <Item onClick={() => { sortBy(sel.c, -1); close(); }}>Sort sheet by {colName(sel.c)}, Z → A</Item>
-            <Item checked={filtersOn} onClick={() => { setFiltersOn(o => !o); setFilters({}); setCondFilters({}); close(); }}>Filter</Item>
-            <Divider />
-            <Item onClick={() => { openSendToCrm(); close(); }}>Send rows to the CRM…</Item>
-            <Item onClick={() => { setDlg('valid'); close(); }}>Data validation (dropdown, checkbox, rules)…</Item>
-            <Item onClick={() => { setDlg('protect'); close(); }}>Protect range…{locks.length ? ` (${locks.length})` : ''}</Item>
-            <Item onClick={() => { setPivotDlg({}); close(); }}>Pivot table…</Item>
-            <Item onClick={() => { setImportDlg(true); close(); }}>Import from another spreadsheet…</Item>
-            <Divider />
-            <MenuLabel>Clean up (selected cells)</MenuLabel>
-            <Item onClick={() => { trimSel(); close(); }}>Trim extra spaces</Item>
-            <Item onClick={() => { caseSel('upper'); close(); }}>UPPERCASE</Item>
-            <Item onClick={() => { caseSel('lower'); close(); }}>lowercase</Item>
-            <Item onClick={() => { caseSel('proper'); close(); }}>Capitalize Each Word</Item>
-            <Item onClick={() => { numbersSel(); close(); }}>Turn text into numbers ($1,200 → 1200)</Item>
-            <Item onClick={() => { setCleanDlg('split'); close(); }}>Split text into columns…</Item>
-            <Item onClick={() => { highlightDuplicates(); close(); }}>Highlight duplicate rows</Item>
-            <Item onClick={() => { setCleanDlg('dedupe'); close(); }}>Remove duplicate rows…</Item>
-            {hasFeed && <><Divider /><Item onClick={() => { void refreshFeed(false); close(); }}>Refresh from the CRM</Item></>}
-            {hasFeed && !!(tab?.map.get('feedOrder') || tab?.map.get('feedColOrder')) && <Item onClick={() => { tx(() => { tab?.map.delete('feedOrder'); tab?.map.delete('feedColOrder'); }); void refreshFeed(false); close(); }}>Automatic row &amp; column order (undo my moves)</Item>}
-          </>)}
-        </Pop>
-        <Pop className="sx-mb" title="Help" label="Help">
-          {close => (<>
-            <Item hint="Alt+/" onClick={() => { setPalette(true); close(); }}>Search the menus</Item>
-            <Item onClick={() => { setHelpDlg('keys'); close(); }}>Keyboard shortcuts</Item>
-            <Item onClick={() => { setHelpDlg('funcs'); close(); }}>Function list</Item>
-          </>)}
-        </Pop>
-        <span style={{ flex: 1, minWidth: 8 }} />
-        {hasFeed && <button type="button" className="sx-gold" disabled={refreshing} onClick={() => void refreshFeed(false)} title="Pull the latest from the CRM into the live columns"><Ico n="refresh" size={15} />{refreshing ? 'Refreshing…' : isMobile ? 'Refresh' : 'Refresh from CRM'}</button>}
-        <Pop className="sx-btn" title="Zoom" label={<><Ico n="zoom" size={16} />{Math.round(Z * 100)}%</>} align="right">
-          {close => (<>{[0.5, 0.75, 0.9, 1, 1.25, 1.5, 2].map(z => <Item key={z} checked={z === Z} onClick={() => { setZoom(z); close(); }}>{Math.round(z * 100)}%</Item>)}</>)}
-        </Pop>
-        <Pop className="sx-btn" title="Download" label={<Ico n="download" />} align="right">
-          {close => (<><Item onClick={() => { void download('csv'); close(); }}>This tab as CSV</Item><Item onClick={() => { void download('xlsx'); close(); }}>Whole spreadsheet as Excel (.xlsx)</Item></>)}
-        </Pop>
-      </div>
+      {/* menu bar: in the title row on a computer, its own row on a phone */}
+      {isMobile ? menuBar : menuSlot && createPortal(menuBar, menuSlot)}
       {/* icon toolbar */}
-      <OverflowRow style={{ padding: '3px 10px 5px', borderBottom: '1px solid var(--k-e5e7eb)' }}
+      <OverflowRow style={{ padding: isMobile ? '3px 10px 5px' : '1px 10px', borderBottom: '1px solid var(--k-e5e7eb)' }}
         pin={isMobile ? ['Undo (Ctrl+Z)', 'Redo (Ctrl+Y)', 'Bold (Ctrl+B)', 'Italic (Ctrl+I)', 'Text color', 'Fill color', 'Horizontal align', 'Wrap text'] : undefined}>
         <TBtn title="Search the menus (Alt+/)" onClick={() => setPalette(true)}><Ico n="menus" /></TBtn>
         <TBtn title="Undo (Ctrl+Z)" onClick={() => undo.undo()}><Ico n="undo" /></TBtn>
@@ -1548,8 +1558,8 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
           <button type="button" aria-label="Dismiss" title="Don’t show again for this sheet" onClick={() => { setNoteHintOff(true); try { localStorage.setItem(noteKey, '1'); } catch { /* fine */ } }} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 15, color: 'inherit', padding: '0 4px', minHeight: 24 }}>✕</button>
         </div>
       )}
-      {/* formula bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 10px', borderBottom: '1px solid var(--k-e5e7eb)' }}>
+      {/* formula bar (minHeight on its boxes: the site-wide 48px input height would triple this row on a computer) */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: isMobile ? '4px 10px' : '2px 10px', borderBottom: '1px solid var(--k-e5e7eb)' }}>
         <input aria-label="Name box — type a cell or range, like D12 or A1:C10, and press Enter to go there" title="Type a cell or range (D12, A1:C10) and press Enter to go there"
           value={nameBox ?? rangeLabel({ r1: R.r1, c1: R.c1, r2: R.r2, c2: R.c2 })} spellCheck={false} autoComplete="off"
           onFocus={e => { setNameBox(rangeLabel({ r1: R.r1, c1: R.c1, r2: R.r2, c2: R.c2 })); e.currentTarget.select(); }}
@@ -1567,7 +1577,7 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
               setNameBox(null); wrap.current?.focus();
             } else if (e.key === 'Escape') { setNameBox(null); wrap.current?.focus(); }
           }}
-          style={{ width: 76, minWidth: 64, boxSizing: 'border-box', textAlign: 'center', fontSize: 12.5, fontWeight: 600, color: 'var(--k-374151)', border: '1px solid var(--k-e5e7eb)', borderRadius: 6, padding: '4px 6px', background: 'var(--k-fff)', fontFamily: "'DM Sans',sans-serif" }} />
+          style={{ width: 76, minWidth: 64, minHeight: isMobile ? undefined : 24, height: isMobile ? undefined : 24, boxSizing: 'border-box', textAlign: 'center', fontSize: 12.5, fontWeight: 600, color: 'var(--k-374151)', border: '1px solid var(--k-e5e7eb)', borderRadius: 6, padding: isMobile ? '4px 6px' : '0 6px', background: 'var(--k-fff)', fontFamily: "'DM Sans',sans-serif" }} />
         <span style={{ color: 'var(--k-9ca3af)', fontStyle: 'italic', fontSize: 13 }}>fx</span>
         <input ref={barRef} value={activeRaw} aria-label="Cell contents"
           onFocus={() => { barSkipBlur.current = false; setBar(raw(sel.r, sel.c)); }}
@@ -1575,7 +1585,7 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
           onKeyUp={e => setCaret(e.currentTarget.selectionStart ?? 0)} onClick={e => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={e => { if (sugKey(e)) return; if (e.key === 'Enter') { e.preventDefault(); const t = edit ? edit.text : bar ?? ''; if (edit) setEdit(null); setBar(null); setCell(sel.r, sel.c, t); barSkipBlur.current = true; wrap.current?.focus(); } else if (e.key === 'Escape') { barSkipBlur.current = true; setBar(null); setEdit(null); wrap.current?.focus(); } }}
           onBlur={() => { if (barSkipBlur.current) { barSkipBlur.current = false; setBar(null); return; } if (bar !== null && bar !== raw(sel.r, sel.c)) setCell(sel.r, sel.c, bar); setBar(null); }}
-          style={{ flex: 1, minWidth: 0, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, padding: '4px 8px', fontSize: 13, fontFamily: "'DM Sans',sans-serif", background: 'var(--k-fff)', color: 'var(--k-1a1a1a)' }} />
+          style={{ flex: 1, minWidth: 0, minHeight: isMobile ? undefined : 24, height: isMobile ? undefined : 24, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, padding: isMobile ? '4px 8px' : '0 8px', fontSize: 13, fontFamily: "'DM Sans',sans-serif", background: 'var(--k-fff)', color: 'var(--k-1a1a1a)' }} />
       </div>
       {anchorEl && (sugs.length > 0 || hintDoc) && (() => {
         const rc = anchorEl.getBoundingClientRect();
@@ -1598,12 +1608,12 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
       })()}
       {find && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '5px 10px', borderBottom: '1px solid var(--k-e5e7eb)', background: 'var(--k-f9fafb)', flexWrap: 'wrap' }}>
-          <input autoFocus value={find.q} placeholder="Find" onChange={e => setFind({ ...find, q: e.target.value, idx: 0 })} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); goMatch(find.idx + (e.shiftKey ? -1 : 1)); } else if (e.key === 'Escape') setFind(null); }} style={{ height: 28, border: '1px solid var(--k-d1d5db)', borderRadius: 6, padding: '0 8px', fontSize: 13, width: 160 }} />
+          <input autoFocus value={find.q} placeholder="Find" onChange={e => setFind({ ...find, q: e.target.value, idx: 0 })} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); goMatch(find.idx + (e.shiftKey ? -1 : 1)); } else if (e.key === 'Escape') setFind(null); }} style={{ height: 28, minHeight: isMobile ? undefined : 28, border: '1px solid var(--k-d1d5db)', borderRadius: 6, padding: '0 8px', fontSize: 13, width: 160 }} />
           <span style={{ fontSize: 12, color: 'var(--k-6b7280)', minWidth: 54 }}>{find.q ? (matches.length ? `${(find.idx % matches.length) + 1} of ${matches.length}` : 'No match') : ''}</span>
           <button type="button" style={tb} onClick={() => goMatch(find.idx - 1)} aria-label="Previous match">↑</button>
           <button type="button" style={tb} onClick={() => goMatch(find.idx + 1)} aria-label="Next match">↓</button>
           {find.replace ? (<>
-            <input value={find.rep} placeholder="Replace with" onChange={e => setFind({ ...find, rep: e.target.value })} style={{ height: 28, border: '1px solid var(--k-d1d5db)', borderRadius: 6, padding: '0 8px', fontSize: 13, width: 160 }} />
+            <input value={find.rep} placeholder="Replace with" onChange={e => setFind({ ...find, rep: e.target.value })} style={{ height: 28, minHeight: isMobile ? undefined : 28, border: '1px solid var(--k-d1d5db)', borderRadius: 6, padding: '0 8px', fontSize: 13, width: 160 }} />
             <button type="button" style={tb} onClick={replaceOne}>Replace</button>
             <button type="button" style={tb} onClick={replaceAll}>Replace all</button>
           </>) : <button type="button" style={tb} onClick={() => setFind({ ...find, replace: true })}>Replace…</button>}
@@ -1731,7 +1741,7 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
                 e.stopPropagation();
               }}
               onBlur={() => { if (editor.current && document.activeElement?.getAttribute('aria-label') === 'Cell contents') return; commitEdit('stay'); }}
-              style={{ position: 'absolute', pointerEvents: 'auto', top: sy(Math.max(0, idxOf(edit.r))), left: sx(edit.c), width: Math.max(widths[edit.c], 140), height: Math.max(ROW_H, heights[Math.max(0, idxOf(edit.r))]), boxSizing: 'border-box', border: '2px solid #c9922c', outline: 'none', padding: '0 5px', fontSize: (fmtOf(edit.r, edit.c).fs ?? 13) * Z, fontFamily: fontCss(fmtOf(edit.r, edit.c).ff) ?? "'DM Sans',sans-serif", background: 'var(--k-fff)', color: 'var(--k-1a1a1a)', zIndex: 6, userSelect: 'text' }} />
+              style={{ position: 'absolute', pointerEvents: 'auto', top: sy(Math.max(0, idxOf(edit.r))), left: sx(edit.c), width: Math.max(widths[edit.c], 140), height: Math.max(ROW_H, heights[Math.max(0, idxOf(edit.r))]), minHeight: isMobile ? undefined : 0, boxSizing: 'border-box', border: '2px solid #c9922c', outline: 'none', padding: '0 5px', fontSize: (fmtOf(edit.r, edit.c).fs ?? 13) * Z, fontFamily: fontCss(fmtOf(edit.r, edit.c).ff) ?? "'DM Sans',sans-serif", background: 'var(--k-fff)', color: 'var(--k-1a1a1a)', zIndex: 6, userSelect: 'text' }} />
           )}
         </div>
       </div>
