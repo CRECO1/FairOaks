@@ -379,7 +379,6 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
   const refSpan = useRef<{ start: number; end: number; first: string } | null>(null);
   const [condFilters, setCondFilters] = useState<Record<number, { op: string; val: string }>>({});
   const [cleanDlg, setCleanDlg] = useState<null | 'dedupe' | 'split'>(null);
-  const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [rowDrag, setRowDrag] = useState<{ from: number; to: number } | null>(null);
   const [hoverCol, setHoverCol] = useState<number | null>(null);
   const [colDrag, setColDrag] = useState<{ from: number; to: number } | null>(null);
@@ -1179,7 +1178,7 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
     window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };
-  // ── moving rows: the ▲ ▼ in a row's number, dragging the number, the right-click menu, or Alt+↑ / Alt+↓ ──
+  // ── moving rows: dragging the number, the right-click menu, or Alt+↑ / Alt+↓ (no arrows on the number: they swallowed most of the click) ──
   const movable = (r: number) => !!tab && !isPivot && r >= frozen && canEditCell(r, 0);
   const moveRowTo = (from: number, to: number) => {
     if (!tab || from === to || !movable(from)) return;
@@ -1318,13 +1317,9 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
   const rowNum = (i: number) => {
     const r = rowAt(i); const inS = r >= R.r1 && r <= R.r2;
     return (
-      <div key={r} onMouseDown={e => beginRowDrag(r, e)} onMouseEnter={() => setHoverRow(r)} onMouseLeave={() => setHoverRow(h => (h === r ? null : h))} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
+      <div key={r} onMouseDown={e => beginRowDrag(r, e)} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); if (!inS) setSel({ r, c: 0, r2: r, c2: ncols - 1 }); setCtx({ x: e.clientX, y: e.clientY, r, c: 0, head: 'row' }); }}
         style={{ position: 'absolute', top: tops[i], height: heights[i], width: NUM_W, lineHeight: `${Math.min(heights[i], ROW_H)}px`, textAlign: 'center', fontSize: 11.5, color: inS ? '#a06a12' : 'var(--k-9ca3af)', background: inS ? 'var(--k-fdf6e9)' : undefined, borderBottom: i === frozen - 1 ? '2px solid var(--k-d1d5db)' : '1px solid var(--k-d1d5db)', boxSizing: 'border-box', cursor: movable(r) ? 'grab' : 'pointer' }}>{r + 1}
-        {(hoverRow === r || (R.r1 === R.r2 && R.r1 === r)) && movable(r) && (<>
-          <span role="button" aria-label="Move row up" title="Move row up" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); moveRowBy(r, -1); }} onClick={e => e.stopPropagation()} style={{ position: 'absolute', left: 0, top: 0, width: 13, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>▲</span>
-          <span role="button" aria-label="Move row down" title="Move row down" onMouseDown={e => { e.stopPropagation(); e.preventDefault(); moveRowBy(r, 1); }} onClick={e => e.stopPropagation()} style={{ position: 'absolute', right: 0, top: 0, width: 13, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>▼</span>
-        </>)}
         <span onMouseDown={e => beginRowResize(r, e)} onDoubleClick={e => { e.stopPropagation(); tx(() => extMap(ydoc).delete(`${tabId}|rh|${r}`)); }} title="Drag to change the row height, double-click to reset" style={{ position: 'absolute', left: 0, right: 0, bottom: -3, height: 7, cursor: 'row-resize', zIndex: 2 }} />
       </div>
     );
