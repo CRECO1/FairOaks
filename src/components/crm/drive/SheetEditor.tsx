@@ -66,7 +66,7 @@ const PT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];
 const ptOfPx = (px: number) => Math.round(px * 0.75 * 2) / 2;
 const pxOfPt = (pt: number) => (pt === 10 ? null : Math.round(pt * 4 / 3 * 100) / 100);
 const ROW_H = 26, HEAD_H = 26, NUM_W = 64, DEF_W = 120, MIN_W = 36;   // NUM_W: room for a move arrow each side of the row number
-const ARROW_W = 15;
+const ARROW_W = 19;
 const LOCAL = 'sheet-local';
 const LINK = /^(https?:\/\/\S+|[^\s@]+@[^\s@]+\.[^\s@]+)$/;
 
@@ -1323,12 +1323,17 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
       <div key={r} onMouseDown={e => beginRowDrag(r, e)} onMouseEnter={() => setHoverRow(r)} onMouseLeave={() => setHoverRow(h => (h === r ? null : h))} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); if (!inS) setSel({ r, c: 0, r2: r, c2: ncols - 1 }); setCtx({ x: e.clientX, y: e.clientY, r, c: 0, head: 'row' }); }}
         style={{ position: 'absolute', top: tops[i], height: heights[i], width: NUM_W, lineHeight: `${Math.min(heights[i], ROW_H)}px`, textAlign: 'center', fontSize: 11.5, color: inS ? '#a06a12' : 'var(--k-9ca3af)', background: inS ? 'var(--k-fdf6e9)' : undefined, borderBottom: i === frozen - 1 ? '2px solid var(--k-d1d5db)' : '1px solid var(--k-d1d5db)', boxSizing: 'border-box', cursor: movable(r) ? 'grab' : 'pointer' }}>{r + 1}
-        {canHover && hoverRow === r && movable(r) && ([-1, 1] as const).map(dir => (
+        {canHover && hoverRow === r && movable(r) && ([-1, 1] as const).map(dir => {
           // moves on a full click (not on press), and leaves the middle of the cell for selecting the row
-          <span key={dir} role="button" aria-label={dir < 0 ? 'Move row up' : 'Move row down'} title={dir < 0 ? 'Move row up' : 'Move row down'}
-            onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }} onClick={e => { e.stopPropagation(); moveRowBy(r, dir); }}
-            style={{ position: 'absolute', left: dir < 0 ? 0 : undefined, right: dir > 0 ? 0 : undefined, top: 0, width: ARROW_W, height: Math.min(heights[i], ROW_H), lineHeight: `${Math.min(heights[i], ROW_H)}px`, fontSize: 9, color: '#a06a12', cursor: 'pointer', zIndex: 3 }}>{dir < 0 ? '▲' : '▼'}</span>
-        ))}
+          const stuck = dir < 0 ? idxOf(r) <= Math.min(frozen, nRows - 1) : idxOf(r) >= nRows - 1;   // top of the movable rows, or the last row
+          return (
+            <button key={dir} type="button" tabIndex={-1} className="sx-rowmove" disabled={stuck} aria-label={dir < 0 ? 'Move row up' : 'Move row down'} title={dir < 0 ? 'Move row up' : 'Move row down'}
+              onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }} onClick={e => { e.stopPropagation(); moveRowBy(r, dir); }}
+              style={{ left: dir < 0 ? 2 : undefined, right: dir > 0 ? 2 : undefined, width: ARROW_W, height: Math.min(heights[i], ROW_H) - 4 }}>
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={dir < 0 ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5'} /></svg>
+            </button>
+          );
+        })}
         <span onMouseDown={e => beginRowResize(r, e)} onDoubleClick={e => { e.stopPropagation(); tx(() => extMap(ydoc).delete(`${tabId}|rh|${r}`)); }} title="Drag to change the row height, double-click to reset" style={{ position: 'absolute', left: 0, right: 0, bottom: -3, height: 7, cursor: 'row-resize', zIndex: 2 }} />
       </div>
     );

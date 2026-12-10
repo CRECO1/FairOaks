@@ -416,6 +416,8 @@ export const SHEET_CSS = `
 .sx-mb:hover{background:var(--k-f3f4f6)} .sx-mb.on{background:var(--k-fdf6e9);color:#a06a12}
 .sx-gold{height:30px;padding:0 12px;border:none;border-radius:6px;background:var(--k-fdf6e9);color:#a06a12;cursor:pointer;font-size:13px;font-weight:700;font-family:'DM Sans',sans-serif;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;flex-shrink:0}
 .sx-gold:hover{background:#f6e6c4} .sx-gold:disabled{opacity:.6;cursor:default}
+.sx-rowmove{position:absolute;top:2px;padding:0;display:flex;align-items:center;justify-content:center;border:1px solid #d9b56a;border-radius:5px;background:var(--k-fdf6e9);color:#a06a12;cursor:pointer;z-index:3}
+.sx-rowmove:hover{background:#a06a12;border-color:#a06a12;color:#fff} .sx-rowmove:disabled{opacity:.35;cursor:default;background:var(--k-fdf6e9);border-color:#d9b56a;color:#a06a12}
 `;
 
 // ── clean-up dialogs ────────────────────────────────────────────────────────────────────
