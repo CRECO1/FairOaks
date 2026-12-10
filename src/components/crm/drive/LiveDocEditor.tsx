@@ -271,13 +271,15 @@ function DocWorkspace({ doc, initialState, authToken, user, isMobile, onClose, o
 
   return (
     <Frame isMobile={isMobile}>
-      <header style={{ display: 'flex', alignItems: 'center', flexWrap: isMobile ? 'wrap' : 'nowrap', rowGap: isMobile ? 4 : 0, gap: isMobile ? 4 : 12, padding: isMobile ? '8px 10px' : '10px 18px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
+      {/* On a computer the title and status share one line so the page gets the height; on a narrower window the status drops under the title. */}
+      <style>{`@media (min-width:768px) and (max-width:1199px){.dx-titlebox{display:block!important}.dx-title{width:100%!important}}`}</style>
+      <header style={{ display: 'flex', alignItems: 'center', flexWrap: isMobile ? 'wrap' : 'nowrap', rowGap: isMobile ? 4 : 0, gap: isMobile ? 4 : 8, padding: isMobile ? '8px 10px' : '3px 10px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
         <button type="button" onClick={onClose} aria-label="Back to Docs" style={{ ...iconBtn(isMobile), fontSize: 18 }}>←</button>
-        <div style={{ flex: isMobile ? '1 1 calc(100% - 56px)' : 1, minWidth: 0 }}>
-          <input value={title} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} onChange={e => onTitleInput(e.target.value)} aria-label="Document title" maxLength={300}
-            style={{ width: '100%', border: '1px solid transparent', borderRadius: 6, background: 'transparent', fontSize: isMobile ? 16 : 17, fontWeight: 600, color: 'var(--k-1a1a1a)', padding: '3px 6px', fontFamily: "'DM Sans',sans-serif", textOverflow: 'ellipsis' }}
+        <div className={isMobile ? undefined : 'dx-titlebox'} style={{ flex: isMobile ? '1 1 calc(100% - 56px)' : 1, minWidth: 0, display: isMobile ? 'block' : 'flex', alignItems: 'center', gap: 4 }}>
+          <input value={title} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} onChange={e => onTitleInput(e.target.value)} aria-label="Document title" maxLength={300} title={title} className={isMobile ? undefined : 'dx-title'}
+            style={{ width: isMobile ? '100%' : `${Math.min(46, Math.max(14, title.length + 2))}ch`, minWidth: 0, minHeight: isMobile ? undefined : 30, height: isMobile ? undefined : 30, border: '1px solid transparent', borderRadius: 6, background: 'transparent', fontSize: isMobile ? 16 : 15, fontWeight: 600, color: 'var(--k-1a1a1a)', padding: '3px 6px', fontFamily: "'DM Sans',sans-serif", textOverflow: 'ellipsis' }}
             onFocus={e => (e.currentTarget.style.borderColor = 'var(--k-d1d5db)')} onBlur={e => { e.currentTarget.style.borderColor = 'transparent'; void saveTitle(); }} />
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11.5, color: 'var(--k-9ca3af)', padding: '0 6px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11.5, color: 'var(--k-9ca3af)', padding: '0 6px', flexWrap: isMobile ? 'wrap' : 'nowrap', whiteSpace: 'nowrap', flexShrink: 0 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: dot }} />{statusLabel}</span>
             <span style={{ color: save === 'error' ? 'var(--k-dc2626)' : undefined }}>{saveLabel}</span>
             {doc.visibility === 'private' && <span>🔒 Private</span>}
@@ -531,7 +533,7 @@ function DocSurface({ handle, authToken, me, userId, isMobile, onEditor, onComme
       {suggesting && <div style={{ background: 'var(--k-f0fdf4)', color: '#15803d', borderBottom: '1px solid #bbf7d0', padding: '5px 14px', fontSize: 12.5, fontWeight: 600 }}>Suggesting — what you type or delete is shown as a suggestion for someone to accept or reject. Formatting changes apply directly.</div>}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', position: 'relative' }}>
       {editor && side && <SidePanel editor={editor} side={side} onSide={setSide} isMobile={isMobile} />}
-      <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', background: 'var(--k-f3f4f6)', padding: isMobile ? '0' : '24px 16px 60px' }}>
+      <div style={{ flex: 1, minWidth: 0, minHeight: 0, overflowY: 'auto', WebkitOverflowScrolling: 'touch', background: 'var(--k-f3f4f6)', padding: isMobile ? '0' : '10px 16px 60px' }}>
         <div style={{ maxWidth: 816, margin: '0 auto', minHeight: isMobile ? '100%' : 1056, background: 'var(--k-fff)', boxShadow: isMobile ? 'none' : '0 1px 3px rgba(0,0,0,.12), 0 8px 24px rgba(0,0,0,.05)', borderRadius: isMobile ? 0 : 4, padding: isMobile ? '18px 16px 80px' : '56px 72px 80px' }}>
           {letterhead && <LetterheadHeader />}
           <EditorContent editor={editor} />
@@ -628,9 +630,9 @@ function Toolbar({ editor, isMobile, onComment, letterhead, onLetterhead, sugges
   const curPt = sizePt(ts.fontSize);
   const selStyle = { height: 30, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 13, padding: '0 6px', flexShrink: 0, fontFamily: "'DM Sans',sans-serif" } as const;
   return (
-    <div className={isMobile ? 'dx-m' : undefined} style={{ background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
-      <style>{SHEET_CSS}{`.dx-m .sx-btn{height:40px;min-width:38px}.dx-m select{height:40px!important}`}</style>
-      <div style={{ display: 'flex', alignItems: 'center', padding: '3px 8px', gap: 6 }}>
+    <div className={isMobile ? 'dx-m' : 'dx-d'} style={{ background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
+      <style>{SHEET_CSS}{`.dx-m .sx-btn{height:40px;min-width:38px}.dx-m select{height:40px!important}.dx-d select,.dx-d input:not([type=color]){min-height:0}`}</style>
+      <div style={{ display: 'flex', alignItems: 'center', padding: isMobile ? '3px 8px' : '1px 8px', gap: 6 }}>
         <OverflowRow style={{ flex: 1, minWidth: 0 }}>
           <T title={`Undo (${MOD}Z)`} icon="undo" onClick={() => c().undo().run()} />
           <T title={`Redo (${MOD}${MOD === '⌘' ? '⇧Z' : 'Y'})`} icon="redo" onClick={() => c().redo().run()} />
@@ -839,10 +841,10 @@ function FindBar({ editor, isMobile, onClose }: { editor: Editor; isMobile: bool
   useEffect(() => { setFind(editor, q, matchCase); force(n => n + 1); }, [q, matchCase, editor]);
   useEffect(() => { const f = () => force(n => n + 1); editor.on('transaction', f); return () => { editor.off('transaction', f); }; }, [editor]);
   const n = q ? countFind(editor) : 0;
-  const inp: CSSProperties = { height: isMobile ? 40 : 30, border: '1px solid var(--k-d1d5db)', borderRadius: 6, padding: '0 9px', fontSize: 13.5, background: 'var(--k-fff)', color: 'var(--k-1a1a1a)', minWidth: 0, flex: '1 1 130px', fontFamily: "'DM Sans',sans-serif" };
+  const inp: CSSProperties = { height: isMobile ? 40 : 30, minHeight: isMobile ? undefined : 30, border: '1px solid var(--k-d1d5db)', borderRadius: 6, padding: '0 9px', fontSize: 13.5, background: 'var(--k-fff)', color: 'var(--k-1a1a1a)', minWidth: 0, flex: '1 1 130px', fontFamily: "'DM Sans',sans-serif" };
   const b: CSSProperties = { ...btnStyle(isMobile), height: isMobile ? 40 : 30, padding: '0 10px', fontSize: 13 };
   return (
-    <div role="search" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: '6px 10px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)' }}>
+    <div role="search" style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: isMobile ? '6px 10px' : '3px 10px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)' }}>
       <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Find" aria-label="Find" style={inp}
         onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); stepFind(editor, e.shiftKey ? -1 : 1); } if (e.key === 'Escape') onClose(); }} />
       <span style={{ fontSize: 12, color: 'var(--k-6b7280)', minWidth: 62 }}>{q ? (n ? `${Math.min(currentFind(editor) + 1, n)} of ${n}` : 'No matches') : ''}</span>
@@ -851,7 +853,7 @@ function FindBar({ editor, isMobile, onClose }: { editor: Editor; isMobile: bool
       <input value={rep} onChange={e => setRep(e.target.value)} placeholder="Replace with" aria-label="Replace with" style={inp} onKeyDown={e => { if (e.key === 'Escape') onClose(); }} />
       <button type="button" style={b} onClick={() => replaceOne(editor, rep)} disabled={!n}>Replace</button>
       <button type="button" style={b} onClick={() => replaceAll(editor, rep)} disabled={!n}>All</button>
-      <label style={{ fontSize: 12.5, color: 'var(--k-6b7280)', display: 'inline-flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={matchCase} onChange={e => setMatchCase(e.target.checked)} />Aa</label>
+      <label style={{ fontSize: 12.5, color: 'var(--k-6b7280)', display: 'inline-flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={matchCase} onChange={e => setMatchCase(e.target.checked)} style={isMobile ? undefined : { minHeight: 0 }} />Aa</label>
       <button type="button" style={{ ...b, background: 'none', border: 'none' }} onClick={onClose} aria-label="Close find">✕</button>
     </div>
   );
