@@ -6,7 +6,7 @@ import type { CrmAttachItem } from '@/lib/crm-attachments';
 import DraftsSection from './DraftsSection';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
 import { checkRepeat, draftFields, draftRefusal, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
-import { loadGmailDraftFiles, reloadGmailDraftFiles, hasGmailSignature, type GmailDraftFiles } from '@/lib/gmail-draft-files';
+import { copyGmailDraftFiles, checkGmailDraft, withGmailFiles, hasGmailSignature, GMAIL_FILE_SUB, type GmailDraftFiles } from '@/lib/gmail-draft-files';
 import { getDraft, listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/email-drafts';
 
 // The Gmail-style Compose window: docked bottom-right on desktop, full-screen on a phone, reachable from
@@ -15,6 +15,10 @@ import { getDraft, listDrafts, onDraftsChanged, type EmailDraft } from '@/lib/em
 // tracked and shown on that contact's card.
 
 export type ComposeRequest = { nonce: number; to?: string; name?: string; subject?: string; cc?: string; bcc?: string; body?: string; resumeKey?: string; view?: 'drafts'; gmailDraftId?: string; gmailFiles?: GmailDraftFiles; crmFiles?: CrmAttachItem[]; dealId?: string | null; clientId?: string | null; threadId?: string | null; inReplyTo?: string | null } | null;
+
+// The name this window's draft is saved under.
+const draftKeyFor = (r: ComposeRequest | null | undefined): string =>
+  r?.resumeKey ?? `dock:${(r?.to ?? 'new').toLowerCase()}${r?.subject ? ':' + r.subject.slice(0, 60) : ''}`;
 
 export default function ComposeDock(props: {
   request: ComposeRequest;
@@ -64,6 +68,8 @@ export default function ComposeDock(props: {
   const [gmailBlock, setGmailBlock] = useState<string | null>(null);
   // The Gmail draft this message came from, whether opened from Gmail's list or from the CRM's saved copy of it.
   const [gmailId, setGmailId] = useState<string | undefined>(undefined);
+  // The Gmail draft's files are on this message, so the saved copy keeps them and reopening it does not copy them again.
+  const [gmailCopied, setGmailCopied] = useState(false);
 
   // Someone pressed Compose (or an Email button): open a fresh window, pre-addressed if we were told who to.
   useEffect(() => {
@@ -77,17 +83,28 @@ export default function ComposeDock(props: {
     setOpen(true);
     setGmailBlock(null);
     const gf = request.gmailFiles;
-    const gid = request.gmailDraftId ?? (request.resumeKey ? getDraft(request.resumeKey)?.context.gmail?.draftId : undefined);
+    const saved = getDraft(draftKeyFor(request));
+    const gid = request.gmailDraftId ?? (request.resumeKey ? saved?.context.gmail?.draftId : undefined);
     setGmailId(gid);
-    const loading = gf ? (gf.files.length ? loadGmailDraftFiles(gf, props.accessToken) : null) : gid ? reloadGmailDraftFiles(gid, props.accessToken) : null;
-    if (loading) {
+    // Opened from Gmail's list: copy the files as the draft has them now. A reopened CRM copy that already holds them keeps
+    // what it has (a file removed here stays removed) and only checks that the Gmail draft was not sent meanwhile.
+    const have = !gf && !!saved?.context.gmail?.copied;
+    setGmailCopied(have);
+    const wanted = !!gid && (!gf || gf.files.length > 0 || !!saved?.context.files?.some(f => f.sub === GMAIL_FILE_SUB));
+    if (gid && wanted) {
       const nonce = request.nonce;
-      setGmailBlock('Still bringing over the files from your Gmail draft — try again in a moment.');
-      void loading.then(r => {
-        if (lastNonce.current !== nonce) return; // another message was opened meanwhile
-        if ('error' in r) { setGmailBlock(r.error); props.notify(r.error); return; }
-        setAttachments(prev => [...r.files, ...prev]);
+      setGmailBlock(have ? 'Still checking your Gmail draft — try again in a moment.' : 'Still bringing over the files from your Gmail draft — try again in a moment.');
+      const done = (error?: string) => {
+        if (error) { setGmailBlock(error); props.notify(error); return; }
         setGmailBlock(null);
+      };
+      if (have) void checkGmailDraft(gid, props.accessToken).then(r => { if (lastNonce.current === nonce) done('error' in r ? r.error : undefined); });
+      else void copyGmailDraftFiles(gid, props.accessToken).then(r => {
+        if (lastNonce.current !== nonce) return; // another message was opened meanwhile
+        if ('error' in r) { done(r.error); return; }
+        setCrmFiles(prev => withGmailFiles(prev, r.files));
+        setGmailCopied(true);
+        done();
       });
     }
     // A Forward / mailto link brings its own body (HTML). Drop it in once the editor exists — unless a saved draft already filled it.
@@ -142,7 +159,7 @@ export default function ComposeDock(props: {
 
   if (!open) return null;
 
-  const draftKey = request?.resumeKey ?? `dock:${(request?.to ?? 'new').toLowerCase()}${request?.subject ? ':' + request.subject.slice(0, 60) : ''}`;
+  const draftKey = draftKeyFor(request);
 
   // Send later: the very same request Send would make, stored and sent by a job when its time comes.
   async function schedule(sendAtIso: string, label: string, opts?: SendOpts): Promise<SendResult> {
@@ -296,7 +313,7 @@ export default function ComposeDock(props: {
           followUp={followUp} setFollowUp={setFollowUp}
           subject={subject} setSubject={setSubject}
           suggest={props.suggest} nameFor={props.nameFor}
-          draftKey={draftKey} draftContext={gmailId ? { kind: 'dock', gmail: { draftId: gmailId } } : undefined} notify={props.notify}
+          draftKey={draftKey} draftContext={gmailId ? { kind: 'dock', gmail: { draftId: gmailId, ...(gmailCopied ? { copied: true } : {}) } } : undefined} notify={props.notify}
           bodyRef={bodyRef} attachments={attachments} setAttachments={setAttachments}
           crmFiles={{ ctx: { email: to.split(/[,;]+/).map(x => x.trim()).filter(Boolean).map(x => x.match(/<([^>]+)>/)?.[1] ?? x)[0], searchable: true }, items: crmFiles, setItems: setCrmFiles }}
           signature={props.signature} onSyncSignature={props.onSyncSignature}

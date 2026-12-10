@@ -309,6 +309,7 @@ export default function EmailComposer(p: EmailComposerProps) {
   const syncMirror = () => { const el = p.bodyRef.current; if (el && !(closing.current && el !== ownBody.current)) mirror.current = { html: el.innerHTML.trim(), text: (el.innerText ?? '').trim() }; };
   const firing = useRef(false); // a send is in flight: don't re-save the text that is on its way out
   const filesRef = useRef<CrmAttachItem[]>([]); filesRef.current = p.crmFiles?.items ?? []; // the newest attached CRM files, for the delayed autosave
+  const contextRef = useRef(p.draftContext); contextRef.current = p.draftContext; // likewise: the closing save must not store an older context
 
   // Draft guard (lib/draft-guard.ts). This window remembers which saved version of the draft its text started from (`baseRef`) and says
   // so with every save, discard and send, so it can never overwrite a version it has not seen or send one that already went. When the
@@ -381,7 +382,7 @@ export default function EmailComposer(p: EmailComposerProps) {
     if (s === inStep.current) return;
     if (s !== written.current || !getDraft(key)) {
       const files = filesRef.current.map(f => ({ kind: f.kind, id: f.id, name: f.name, size: f.size, type: f.type, ...(f.sub ? { sub: f.sub } : {}) }));
-      writeLocalDraft({ key, subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, context: { ...(p.draftContext ?? { kind: 'dock' }), ...(files.length ? { files } : {}) } }, { base: baseRef.current });
+      writeLocalDraft({ key, subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, context: { ...(contextRef.current ?? { kind: 'dock' }), ...(files.length ? { files } : {}) } }, { base: baseRef.current });
       written.current = s;
     }
     setDraftNote('Saving…');

@@ -15,8 +15,9 @@ export type DraftContext = {
   replyToId?: string; // crm_deal_emails row being replied to, so a resumed reply stays in its thread
   // CRM documents attached to the draft (from Deal docs / the property or contact), so they are still attached when you come back to it.
   // Files picked from your computer can't be kept in a draft.
-  // This copy was opened from a draft in Gmail. Its files stay there and are fetched again when the copy is reopened.
-  gmail?: { draftId: string };
+  // This copy was opened from a draft in Gmail. `copied` = that draft's files are among `files` here; without it they are copied
+  // from Gmail when the copy is reopened.
+  gmail?: { draftId: string; copied?: boolean };
   files?: Array<{ kind: string; id: string; name: string; size: number | null; type: string; sub?: string }>;
   // Set by the server on a draft the CRM wrote by itself and nobody has opened yet (lib/system-drafts.ts). The email window never sets it.
   auto?: { by: string; sum: string };
