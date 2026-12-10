@@ -65,7 +65,7 @@ function vaStyle(f: CellFmt, wrap_: boolean, height: number, Z: number): React.C
 const PT_SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];
 const ptOfPx = (px: number) => Math.round(px * 0.75 * 2) / 2;
 const pxOfPt = (pt: number) => (pt === 10 ? null : Math.round(pt * 4 / 3 * 100) / 100);
-const ROW_H = 26, HEAD_H = 26, NUM_W = 64, DEF_W = 120, MIN_W = 36;   // NUM_W: room for a move arrow each side of the row number
+const ROW_H = 26, HEAD_H = 26, DEF_W = 120, MIN_W = 36;
 const ARROW_W = 19;
 const LOCAL = 'sheet-local';
 const LINK = /^(https?:\/\/\S+|[^\s@]+@[^\s@]+\.[^\s@]+)$/;
@@ -384,6 +384,7 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
   const [hoverCol, setHoverCol] = useState<number | null>(null);
   const [hoverRow, setHoverRow] = useState<number | null>(null);
   const [canHover] = useState(() => typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches);   // not on touch screens: a tap must never move a row
+  const NUM_W = canHover ? 64 : 48;   // the row-number column: wider only where the move arrows can appear beside the number
   const [colDrag, setColDrag] = useState<{ from: number; to: number } | null>(null);
   const suppressClick = useRef(false);
   const [ctx, setCtx] = useState<{ x: number; y: number; r: number; c: number; head?: 'col' | 'row' } | null>(null);
@@ -1317,10 +1318,12 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
   ] : [];
   if (!tab) return <div style={{ padding: 28, color: 'var(--k-9ca3af)' }}>Opening…</div>;
   // one row number, used for the scrolling rows and for the pinned (frozen) rows above them
+  // no arrows while a button is held: dragging a row, resizing one, or sweeping a selection across the numbers
+  const hoverNum = (r: number, e: React.MouseEvent) => { const next = e.buttons ? null : r; if (hoverRow !== next) setHoverRow(next); };
   const rowNum = (i: number) => {
     const r = rowAt(i); const inS = r >= R.r1 && r <= R.r2;
     return (
-      <div key={r} onMouseDown={e => beginRowDrag(r, e)} onMouseEnter={() => setHoverRow(r)} onMouseLeave={() => setHoverRow(h => (h === r ? null : h))} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
+      <div key={r} onMouseDown={e => beginRowDrag(r, e)} onMouseEnter={e => hoverNum(r, e)} onMouseMove={e => hoverNum(r, e)} onMouseLeave={() => setHoverRow(h => (h === r ? null : h))} onClick={e => { if (suppressClick.current) return; setSel(e.shiftKey ? { ...sel, r2: r } : { r, c: 0, r2: r, c2: ncols - 1 }); wrap.current?.focus(); }}
         onContextMenu={e => { e.preventDefault(); e.stopPropagation(); if (!inS) setSel({ r, c: 0, r2: r, c2: ncols - 1 }); setCtx({ x: e.clientX, y: e.clientY, r, c: 0, head: 'row' }); }}
         style={{ position: 'absolute', top: tops[i], height: heights[i], width: NUM_W, lineHeight: `${Math.min(heights[i], ROW_H)}px`, textAlign: 'center', fontSize: 11.5, color: inS ? '#a06a12' : 'var(--k-9ca3af)', background: inS ? 'var(--k-fdf6e9)' : undefined, borderBottom: i === frozen - 1 ? '2px solid var(--k-d1d5db)' : '1px solid var(--k-d1d5db)', boxSizing: 'border-box', cursor: movable(r) ? 'grab' : 'pointer' }}>{r + 1}
         {canHover && hoverRow === r && movable(r) && ([-1, 1] as const).map(dir => {
@@ -1328,7 +1331,7 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
           const stuck = dir < 0 ? idxOf(r) <= Math.min(frozen, nRows - 1) : idxOf(r) >= nRows - 1;   // top of the movable rows, or the last row
           return (
             <button key={dir} type="button" tabIndex={-1} className="sx-rowmove" disabled={stuck} aria-label={dir < 0 ? 'Move row up' : 'Move row down'} title={dir < 0 ? 'Move row up' : 'Move row down'}
-              onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }} onClick={e => { e.stopPropagation(); moveRowBy(r, dir); }}
+              onMouseDown={e => { e.stopPropagation(); e.preventDefault(); }} onClick={e => { e.stopPropagation(); moveRowBy(r, dir); wrap.current?.focus(); }}
               style={{ left: dir < 0 ? 2 : undefined, right: dir > 0 ? 2 : undefined, width: ARROW_W, height: Math.min(heights[i], ROW_H) - 4 }}>
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={dir < 0 ? 'M2.5 7.5 6 4l3.5 3.5' : 'M2.5 4.5 6 8l3.5-3.5'} /></svg>
             </button>

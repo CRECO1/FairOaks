@@ -869,7 +869,7 @@ export function swapFormulaRows(formula: string, formulaTab: string, targetTab: 
 }
 
 /**
- * Trade the contents of two rows of a tab — values, bold, formats, dropdown rules, notes, row height and hidden state — and keep every
+ * Trade the contents of two rows of a tab — values, bold, formats, dropdown rules, notes, one-row merges, row height and hidden state — and keep every
  * formula (on any tab) pointing at the same data. A live-feed tab also remembers the new order so the next refresh keeps it.
  */
 export function swapRows(doc: Y.Doc, tab: TabInfo, allTabs: TabInfo[], a: number, b: number) {
@@ -885,6 +885,14 @@ export function swapRows(doc: Y.Doc, tab: TabInfo, allTabs: TabInfo[], a: number
   const pre = tab.id + '|';
   for (const m of [fmtMap(doc), validMap(doc), notesMap(doc)]) swapSparse(m as Y.Map<unknown>, (r, c) => mkey(tab.id, r, c), k => (k.startsWith(pre) ? parseKey(k.slice(pre.length)) : null));
   const e = extMap(doc);
+  // a merge that sits on one of the two rows (a heading bar, say) goes with it; a block taller than one row stays where it is
+  const ml = mergeList(doc);
+  ml.toArray().forEach((s, i) => {
+    let m: MergeRange; try { m = JSON.parse(s) as MergeRange; } catch { return; }
+    if (m.tab !== tab.id || m.r1 !== m.r2 || (m.r1 !== a && m.r1 !== b)) return;
+    const r = m.r1 === a ? b : a;
+    ml.delete(i, 1); ml.insert(i, [JSON.stringify({ ...m, r1: r, r2: r })]);
+  });
   for (const kind of ['rh', 'hr']) { const ka = `${tab.id}|${kind}|${a}`, kb = `${tab.id}|${kind}|${b}`, va = e.get(ka), vb = e.get(kb); if (va === undefined) e.delete(kb); else e.set(kb, va); if (vb === undefined) e.delete(ka); else e.set(ka, vb); }
   for (const t of allTabs) { const cm = tCells(t.map); cm.forEach((v, k) => { if (v.startsWith('=')) { const nv = swapFormulaRows(v, t.name, tab.name, a, b); if (nv !== v) cm.set(k, nv); } }); }
   const keys = tab.map.get('feedKeys');
