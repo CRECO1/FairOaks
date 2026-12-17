@@ -3,6 +3,7 @@
 import React from 'react';
 import type { ThreadSummary } from '@/lib/gmail-live';
 import type { SentGroup, SentPerson } from '@/lib/sent-groups';
+import { OpenBadge } from './OpenMeter';
 import { when, whenShort, whenLong, initials, colorFor } from './mail-format';
 
 // CRM open tracking for emails sent from the CRM, per Gmail thread.
@@ -53,8 +54,8 @@ export function SentGroupCard(p: {
   // Who opened it, by name ("Nathan", "Nathan, Joe", "All 3"), not just "1/3".
   const viewers = g.people.filter((_, i) => sum.status[i].viewed), repliers = g.people.filter((_, i) => sum.status[i].replied);
   const waiting = g.people.filter((_, i) => !sum.status[i].opened);
-  const viewText = viewers.length === 0 ? `0/${sum.total}` : viewers.length === sum.total ? `All ${sum.total}` : viewers.length <= 2 ? viewers.map(firstName).join(', ') : `${viewers.length} of ${sum.total}`;
-  const who = { viewers, repliers, viewText, title: [viewers.length ? `Opened by ${viewers.map(firstName).join(', ')}` : 'Not opened yet', repliers.length ? `replied: ${repliers.map(firstName).join(', ')}` : '', waiting.length && viewers.length ? `not yet: ${waiting.map(firstName).join(', ')}` : ''].filter(Boolean).join(' · ') };
+  const opens = sum.status.reduce((t, s) => t + s.opens, 0);
+  const who = { viewers, repliers, title: [viewers.length ? `Opened by ${viewers.map(firstName).join(', ')}` : 'Not opened yet', repliers.length ? `replied: ${repliers.map(firstName).join(', ')}` : '', waiting.length && viewers.length ? `not yet: ${waiting.map(firstName).join(', ')}` : ''].filter(Boolean).join(' · ') };
   const chain = [...g.sends].reverse().map(s => `${whenShort(s.at)} ${sendLabel(s.kind)}`).join(' · ');
   const outer: React.CSSProperties = p.isMobile
     ? { position: 'relative', overflow: 'hidden', marginBottom: 10, borderRadius: 18, border: '1px solid var(--k-e5e7eb)', background: 'var(--k-fff)', boxShadow: '0 1px 2px rgba(0,0,0,.05), 0 8px 18px rgba(0,0,0,.05)' }
@@ -78,15 +79,17 @@ export function SentGroupCard(p: {
               <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}>To: </span>{names}
               {n > 1 && <span title={chain} style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> {n}</span>}
             </span>
-            <span title={who.title} style={{ fontSize: 11.5, fontWeight: 600, flexShrink: 0, color: who.viewers.length ? 'var(--k-065f46)' : 'var(--k-9ca3af)', maxWidth: '55%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              👁 {who.viewText}{who.repliers.length > 0 && <span style={{ color: 'var(--k-1e40af)' }}> ↩{'\uFE0E'} {who.repliers.map(firstName).join(', ')}</span>}</span>
             <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(g.sends[0].at)}>{when(g.sends[0].at)}</span>
           </div>
-          <div style={{ fontSize: 13.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--k-4b5563)' }}>
-            <span style={{ fontWeight: 600, color: 'var(--k-374151)' }}>{g.subject}</span>
-            {p.preview && <span style={{ color: 'var(--k-9ca3af)' }}> — {p.preview}</span>}
-          </div>
+          <div style={{ fontSize: 13.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, color: 'var(--k-374151)' }}>{g.subject}</div>
+          {(who.repliers.length > 0 || p.preview) && (
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 1, minWidth: 0 }}>
+              {who.repliers.length > 0 && <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--k-1e40af)', whiteSpace: 'nowrap', maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', flexShrink: 0 }}>↩{'\uFE0E'} {who.repliers.map(firstName).join(', ')} replied</span>}
+              {p.preview && <span style={{ fontSize: 12.5, color: 'var(--k-9ca3af)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{p.preview}</span>}
+            </div>
+          )}
         </div>
+        <OpenBadge opened={who.viewers.length} total={sum.total} opens={opens} title={who.title} />
       </div>
     </div>
   );

@@ -10,6 +10,7 @@ import { parseIcs, describeWhen } from '@/lib/ics';
 import { MessageFrame } from './MessageFrame';
 import { CT, dayKey, when, whenLong, parseAddr, initials, colorFor } from './mail-format';
 import { groupSends, type SentGroup } from '@/lib/sent-groups';
+import { OpenBadge, OpensBox, type OpenPerson } from './OpenMeter';
 import { SentGroupCard, SentOverview, type Track, type OverviewItem } from './SentPanels';
 import { mergeChain } from '@/lib/sent-chain';
 import { InboxOverview, type InboxItem } from './InboxPanels';
@@ -849,9 +850,6 @@ export default function GmailMailbox(p: Props) {
             const firstLabel = (t.labels ?? []).map(id => labels.find(x => x.id === id)).find(Boolean);
             const statusPills = compact ? (
               <span style={{ display: 'inline-flex', gap: 8, flexShrink: 0, alignItems: 'center' }}>
-                {p.box === 'sent' && trk?.tracked && (trk.opened
-                  ? <span title="Opened by the recipient (CRM open tracking)" style={miniText('var(--k-065f46)')}>👁 Opened{trk.opens > 1 ? ` ${trk.opens}×` : ''}</span>
-                  : <span title="Not opened yet" style={miniText('var(--k-6b7280)')}>Not opened</span>)}
                 {p.box === 'sent' && !t.lastMine && <span title="They wrote back" style={miniText('var(--k-1e40af)')}>↩{'\uFE0E'} Replied</span>}
                 {waitDays !== null && <span title="You sent the last message and nobody has answered" style={miniText('var(--k-92400e)')}>⏳ {waitDays}d</span>}
                 {sc && <span title={'Looks like a scam: ' + sc.reasons[0]} style={miniText('var(--k-991b1b)')}>⚠ Suspicious</span>}
@@ -913,7 +911,7 @@ export default function GmailMailbox(p: Props) {
                     {(!canModify || p.isMobile) && <style>{'.gm-row .gm-av{display:block!important}'}</style>}
                   </div>
                   {canModify && !p.isMobile && (
-                    <div className="gm-acts" onClick={e => e.stopPropagation()} style={{ position: 'absolute', right: 8, top: 6, gap: 2, padding: 2, background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 8, boxShadow: '0 1px 4px rgba(0,0,0,.08)' }}>
+                    <div className="gm-acts" onClick={e => e.stopPropagation()} style={{ position: 'absolute', right: p.box === 'sent' && trk?.tracked ? 80 : 8, top: 6, zIndex: 2, gap: 2, padding: 2, background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 8, boxShadow: '0 1px 4px rgba(0,0,0,.08)' }}>
                       {compact && p.box === 'inbox' && triOf(t)?.c === 'junk' && a.email && <button type="button" onClick={() => { keepSender(a.email); p.notify(`${a.email} will no longer be tagged as junk here`); }} title="This sender is not junk — stop tagging them (this browser)"
                         style={{ height: 28, padding: '0 10px', display: 'inline-flex', alignItems: 'center', border: 'none', borderRadius: 6, background: 'none', cursor: 'pointer', color: 'var(--k-374151)', fontSize: 12.5, fontWeight: 700, fontFamily: "'DM Sans',sans-serif" }}>Not junk</button>}
                       {compact && waitDays !== null && <button type="button" disabled={following === t.id} onClick={() => void followUp(t)} title="Write a follow-up on this conversation"
@@ -932,10 +930,16 @@ export default function GmailMailbox(p: Props) {
                         {t.count > 1 && <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> {t.count}</span>}
                         {t.starred && <span aria-label="Starred" style={{ display: 'inline-block', marginLeft: 6, verticalAlign: 'middle', color: '#c9922c' }}><Ic n="star" size={13} fill /></span>}
                       </span>
-                      {statusPills}
+                      {p.box !== 'sent' && statusPills}
                       <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(t.shownAt ?? t.date)}>{t.files && <span aria-label="Has attachments" title="Has attachments" style={{ marginRight: 5 }}>📎</span>}{when(t.shownAt ?? t.date)}</span>
                     </div>
-                    {compact ? (
+                    {compact && p.box === 'sent' ? (<>
+                      <div style={{ fontSize: 13.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: unread ? 700 : 600, color: unread ? 'var(--k-111)' : 'var(--k-374151)' }}>{t.subject}</div>
+                      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 1, minWidth: 0 }}>
+                        {statusPills}
+                        <span style={{ fontSize: 12.5, color: 'var(--k-9ca3af)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{cleanPreview(decodeSnippet(t.snippet))}</span>
+                      </div>
+                    </>) : compact ? (
                       <div style={{ fontSize: 13.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--k-4b5563)' }}>
                         <span style={{ fontWeight: unread ? 700 : 600, color: unread ? 'var(--k-111)' : 'var(--k-374151)' }}>{t.subject}</span>
                         <span style={{ color: 'var(--k-9ca3af)' }}> — {cleanPreview(decodeSnippet(t.snippet))}</span>
@@ -944,7 +948,7 @@ export default function GmailMailbox(p: Props) {
                     <div style={{ fontSize: 13.5, color: unread ? 'var(--k-111)' : 'var(--k-4b5563)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: unread ? 700 : 400 }}>{t.subject}</div>
                     <div style={{ fontSize: 12.5, color: 'var(--k-9ca3af)', marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{cleanPreview(decodeSnippet(t.snippet))}</div>
                     </>)}
-                    {!compact && (!!sus(t) || match || !!triOf(t) || tracking.get(t.id)?.tracked || (t.labels?.length ?? 0) > 0 || (p.box === 'sent' && t.lastMine && ageDays(t.date) >= 3) || (p.box === 'inbox' && !t.lastMine && !!match && ageDays(t.date) >= 2 && ageDays(t.date) <= 30)) && (
+                    {!compact && (!!sus(t) || match || !!triOf(t) || (t.labels?.length ?? 0) > 0 || (p.box === 'sent' && t.lastMine && ageDays(t.date) >= 3) || (p.box === 'inbox' && !t.lastMine && !!match && ageDays(t.date) >= 2 && ageDays(t.date) <= 30)) && (
                       <div style={{ marginTop: 4, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', fontSize: 11.5, fontWeight: 700 }}>
                         {sus(t) && <span title={'Looks like a scam: ' + sus(t)!.reasons[0]} style={{ color: 'var(--k-991b1b)', background: 'var(--k-fef2f2)', border: '1px solid #fca5a5', borderRadius: 10, padding: '0 8px' }}>⚠ Suspicious</span>}
                         {match && <span title="This sender is in your CRM" style={{ color: 'var(--k-a06a12)', background: 'var(--k-fdf6e9)', border: '1px solid var(--k-f0e2c4)', borderRadius: 10, padding: '0 8px', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{match.kind === 'deal' ? '💼 Deal' : `👤 ${match.role || 'Contact'}`}<span style={{ fontWeight: 500 }}> · {match.label}</span></span>}
@@ -958,12 +962,11 @@ export default function GmailMailbox(p: Props) {
                         {p.box === 'sent' && t.lastMine && ageDays(t.date) >= 3 && <span title="You sent the last message and nobody has answered" style={{ color: 'var(--k-92400e)', background: 'var(--k-fdf6e8)', border: '1px solid var(--k-fde68a)', borderRadius: 10, padding: '0 7px' }}>⏳ No reply · {ageDays(t.date)}d</span>}
                         {p.box === 'sent' && t.lastMine && ageDays(t.date) >= 3 && <button type="button" disabled={following === t.id} onClick={e => { e.stopPropagation(); void followUp(t); }} title="Write a follow-up on this conversation"
                           style={{ border: '1px solid var(--k-d1d5db)', background: 'var(--k-fff)', color: 'var(--k-374151)', borderRadius: 10, padding: '0 8px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: "'DM Sans',sans-serif", display: 'inline-flex', alignItems: 'center', gap: 4 }}><Ic n="reply" size={12} />{following === t.id ? 'Opening…' : 'Follow up'}</button>}
-                        {tracking.get(t.id)?.tracked && (tracking.get(t.id)!.opened
-                          ? <span title="Opened by the recipient (CRM open tracking)" style={{ color: 'var(--k-065f46)', background: 'var(--k-d1fae5)', borderRadius: 10, padding: '0 7px' }}>👁 Opened{tracking.get(t.id)!.opens > 1 ? ` ${tracking.get(t.id)!.opens}×` : ''}</span>
-                          : <span title="Not opened yet" style={{ color: 'var(--k-9ca3af)', background: 'var(--k-f3f4f6)', borderRadius: 10, padding: '0 7px', fontWeight: 600 }}>Not opened</span>)}
                       </div>
                     )}
                   </div>
+                  {p.box === 'sent' && trk?.tracked && <OpenBadge opened={trk.opened ? 1 : 0} total={1} opens={trk.opens}
+                    title={trk.opened ? `Opened${trk.opens > 1 ? ` ${trk.opens} times` : ''}${trk.last ? ` · last ${whenLong(new Date(trk.last).getTime())}` : ''}` : 'Not opened yet'} />}
                 </div>
                 </div>
               </React.Fragment>
@@ -1291,13 +1294,16 @@ function ThreadReader(p: {
     return [yes.length ? `${yes.map(c => `${who(c)}${(opens.get(c.id)?.n ?? 0) > 1 ? ` ${opens.get(c.id)!.n}×` : ''}`).join(', ')} opened` : '', no.length ? `${yes.length ? 'not yet: ' : 'Not opened by '}${no.map(who).join(', ')}` : ''].filter(Boolean).join(' · ');
   };
 
-  const openChip = (m: LiveMessage) => {
-    const cps = copies.get(m.id), o = opensV.get(m.id)!;
-    if (cps && cps.length > 1) {
-      const seen = cps.filter(c => opens.get(c.id)?.opened);
-      return seen.length === cps.length ? `👁 All ${cps.length} opened` : seen.length <= 2 ? `👁 ${seen.map(copyWho).join(', ')} opened` : `👁 ${seen.length} of ${cps.length} opened`;
-    }
-    return `👁 Opened${o.n > 1 ? ` ${o.n}×` : ''}${o.last ? ` · ${when(new Date(o.last).getTime())}` : ''}`;
+  // One entry per tracked copy of the message, for the "who opened it" box.
+  const openPeople = (m: LiveMessage): OpenPerson[] => {
+    const list = copies.get(m.id);
+    const src = list && list.length > 1 ? list : [m];
+    return src.flatMap(c => {
+      const o = src.length > 1 ? opens.get(c.id) : opensV.get(m.id);
+      if (!o) return [];
+      const a = parseAddr(c.to);
+      return [{ key: c.id, name: a.name, email: a.email, opened: o.opened, opens: o.n, last: o.last }];
+    });
   };
 
   useEffect(() => {
@@ -1829,7 +1835,6 @@ function ThreadReader(p: {
                     style={{ background: 'none', border: 'none', padding: 0, marginTop: 2, cursor: 'pointer', fontSize: 12.5, color: 'var(--k-6b7280)', fontFamily: "'DM Sans',sans-serif", textAlign: 'left' }}>
                     {toSummary(m)} <span style={{ fontSize: 10 }}>{showDetails ? '▴' : '▾'}</span>
                   </button>
-                  {openedBy(m) && <div style={{ marginTop: 3, fontSize: 12, fontWeight: 600, color: opensV.get(m.id)?.opened ? 'var(--k-065f46)' : 'var(--k-9ca3af)' }}>👁 {openedBy(m)}</div>}
                   {showDetails && (
                     <div style={{ marginTop: 6, padding: '8px 10px', background: 'var(--k-f9fafb)', border: '1px solid var(--k-eef0f2)', borderRadius: 8, fontSize: 12.5, color: 'var(--k-374151)', display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 10px', overflowWrap: 'anywhere' }}>
                       <span style={{ color: 'var(--k-9ca3af)' }}>From</span><span>{m.from}</span>
@@ -1853,11 +1858,9 @@ function ThreadReader(p: {
                     {chrono.length > 1 && <button type="button" aria-expanded aria-label="Collapse this message" title="Collapse this message" onClick={() => setFolded(prev => new Set(prev).add(m.id))}
                       style={{ width: 26, height: 26, border: '1px solid var(--k-e5e7eb)', borderRadius: 7, background: 'var(--k-fff)', color: 'var(--k-6b7280)', cursor: 'pointer', fontSize: 12, padding: 0 }}>▴</button>}
                   </span>
-                  {opensV.has(m.id) && (opensV.get(m.id)!.opened
-                    ? <span title={openedBy(m) || (opensV.get(m.id)!.last ? `Last opened ${whenLong(new Date(opensV.get(m.id)!.last!).getTime())}` : 'Opened')} style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--k-065f46)', background: 'var(--k-d1fae5)', borderRadius: 10, padding: '1px 8px' }}>{openChip(m)}</span>
-                    : <span style={{ fontSize: 11.5, color: 'var(--k-9ca3af)', background: 'var(--k-f3f4f6)', borderRadius: 10, padding: '1px 8px' }}>Not opened</span>)}
                 </div>
               </div>
+              {opensV.has(m.id) && <OpensBox isMobile={p.isMobile} people={openPeople(m)} shared={(copies.get(m.id)?.length ?? 1) < 2 && addrCount(m.to) + addrCount(m.cc) > 1} />}
               <div style={{ borderTop: '1px solid var(--k-f0f0f0)', paddingTop: 12 }}><MessageFrame html={m.html} /></div>
               {m.attachments.length > 0 && (
                 <div style={{ marginTop: 14 }}>
