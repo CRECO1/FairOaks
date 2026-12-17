@@ -243,12 +243,12 @@ export default function SheetWorkspace({ doc, initialState, authToken, user, isM
   return (
     <Frame isMobile={isMobile}>
       {/* On a computer the title and the menus share one row, so the sheet gets the height. Narrower than 1360px the menus drop under the title. */}
-      <style>{`@media (max-width:1359px){.sx-menuslot{order:1;flex-basis:100%!important}.sx-title{width:44vw!important}}`}</style>
+      <style>{`@media (max-width:1359px){.sx-menuslot{order:1;flex-basis:100%!important}.sx-titlebox{flex:1 1 0!important}.sx-title{width:var(--tch)!important}}`}</style>
       <header style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', rowGap: isMobile ? 4 : 0, columnGap: isMobile ? 4 : 8, padding: isMobile ? '8px 10px' : '3px 10px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-e5e7eb)', flexShrink: 0 }}>
         <button type="button" onClick={onClose} aria-label="Back to Docs" style={{ ...iconBtn(isMobile), fontSize: 18 }}>←</button>
-        <div style={{ flex: isMobile ? '1 1 calc(100% - 56px)' : '0 1 auto', minWidth: 0, display: isMobile ? 'block' : 'flex', alignItems: 'center', gap: 4 }}>
+        <div className={isMobile ? undefined : 'sx-titlebox'} style={{ flex: isMobile ? '1 1 calc(100% - 56px)' : '0 1 auto', minWidth: 0, display: isMobile ? 'block' : 'flex', alignItems: 'center', gap: 4 }}>
           <input value={title} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }} onChange={e => onTitleInput(e.target.value)} aria-label="Spreadsheet title" maxLength={300} title={title} className={isMobile ? undefined : 'sx-title'}
-            style={{ width: isMobile ? '100%' : `min(${Math.min(46, Math.max(14, title.length + 2))}ch, 24vw)`, minWidth: 0, minHeight: isMobile ? undefined : 30, height: isMobile ? undefined : 30, border: '1px solid transparent', borderRadius: 6, background: 'transparent', fontSize: isMobile ? 16 : 15, fontWeight: 600, color: 'var(--k-1a1a1a)', padding: '3px 6px', fontFamily: "'DM Sans',sans-serif", textOverflow: 'ellipsis' }}
+            style={{ ['--tch' as string]: `${Math.min(90, Math.max(14, title.length + 2))}ch`, width: isMobile ? '100%' : 'min(var(--tch), 24vw)', minWidth: 0, minHeight: isMobile ? undefined : 30, height: isMobile ? undefined : 30, border: '1px solid transparent', borderRadius: 6, background: 'transparent', fontSize: isMobile ? 16 : 15, fontWeight: 600, color: 'var(--k-1a1a1a)', padding: '3px 6px', fontFamily: "'DM Sans',sans-serif", textOverflow: 'ellipsis' }}
             onFocus={e => (e.currentTarget.style.borderColor = 'var(--k-d1d5db)')} onBlur={e => { e.currentTarget.style.borderColor = 'transparent'; void saveTitle(); }} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11.5, color: 'var(--k-9ca3af)', padding: '0 6px', flexWrap: isMobile ? 'wrap' : 'nowrap', whiteSpace: 'nowrap', flexShrink: 0 }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: dot }} />{statusLabel}</span>
@@ -1189,6 +1189,9 @@ function Grid({ handle, me, userId, isAdmin, peers, isMobile, docId, isPrivate, 
     const i = idxOf(from), j0 = idxOf(to); if (i < 0 || j0 < 0) return;
     const j = Math.max(Math.min(frozen, nRows - 1), j0);              // never into the frozen header rows
     const dir = j > i ? 1 : -1; const steps = Math.min(400, Math.abs(j - i)); if (!steps) return;
+    // a block merged over several rows would be torn apart by moving a row into, out of or within it
+    const tall = merges.filter(m => m.tab === tabId && m.r2 > m.r1);
+    if (tall.length && order.slice(Math.min(i, i + dir * steps), Math.max(i, i + dir * steps) + 1).some(r => tall.some(m => r >= m.r1 && r <= m.r2))) { onToast('That move would split a block merged over several rows — unmerge it first'); return; }
     let done = 0;
     tx(() => { for (let k = 0; k < steps; k++) { const a = order[i + dir * k], b = order[i + dir * (k + 1)]; if (!canEditCell(b, 0)) break; swapRows(ydoc, tab, tabs, a, b); onSwapComments(tabId, 'row', a, b); done++; } });
     if (done) { const dest = order[i + dir * done]; const next = { r: dest, c: selRef.current.c, r2: dest, c2: selRef.current.c2 }; selRef.current = next; setSel(next); }
