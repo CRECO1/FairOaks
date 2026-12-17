@@ -1,6 +1,6 @@
 // Run:  npx tsx scripts/phish-check.test.ts
 import assert from 'node:assert/strict';
-import { assessEmail, looksSuspicious } from '../src/lib/phish-check';
+import { assessEmail, authFailed, looksSuspicious } from '../src/lib/phish-check';
 const team = ['Robert Hamric', 'Zack Stovall'];
 const bad = (x: Parameters<typeof assessEmail>[0]) => { const r = assessEmail({ teamNames: team, ...x }); assert.ok(looksSuspicious(r), JSON.stringify(r)); return r; };
 const ok = (x: Parameters<typeof assessEmail>[0]) => { const r = assessEmail({ teamNames: team, ...x }); assert.ok(!looksSuspicious(r), JSON.stringify(r)); };
@@ -27,4 +27,15 @@ ok({ ...blast, html: '<a href="https://track.unknownesp.example/c/1">legacycomme
 bad({ ...blast, text: 'Please wire the funds today, new routing number', bulk: true });   // hard signals still count in bulk mail
 bad({ ...blast, html: '<a href="http://203.0.113.9/x">legacycommercialre.com</a>', bulk: true });
 bad({ from: 'Billing <a@b-pay.net>', text: 'see', html: '<a href="http://evil.example.ru/x">www.chase.com/login</a>', replyTo: 'x@evil.ru' });   // personal mail still caught
+// 2026-12-17: a broken SPF record made Google stamp spf=permerror on our own mail, though DKIM and DMARC passed
+const g = (spf: string, dmarc: string) => `mx.google.com;\n       dkim=pass header.i=@crecotx.com header.s=google;\n       arc=pass (i=1);\n       spf=${spf} (google.com: x) smtp.mailfrom=brian@crecotx.com;\n       dmarc=${dmarc} (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=crecotx.com`;
+assert.equal(authFailed(g('permerror', 'pass')), false);
+assert.equal(authFailed(g('softfail', 'pass')), false);
+assert.equal(authFailed(g('pass', 'pass')), false);
+assert.equal(authFailed(g('softfail', 'fail')), true);
+assert.equal(authFailed('mx.google.com; spf=fail smtp.mailfrom=x@y.com'), true);
+assert.equal(authFailed('evil.example; dmarc=pass; spf=fail'), true);   // only Google's own verdict can grant the pass
+assert.equal(authFailed(''), false);
+ok({ from: 'Zachary Stovall <zack@crecotx.com>', authFail: authFailed(g('permerror', 'pass')), attachments: [{ name: 'signature.html' }] });
+bad({ from: 'Zachary Stovall <zack@crecotx.com>', authFail: authFailed(g('fail', 'fail')) });   // a faked crecotx.com email is still flagged
 console.log('phish-check: ok');

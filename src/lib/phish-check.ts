@@ -34,6 +34,13 @@ const GENERIC_LABEL = /^(?:[*"'\s]*)(requires?\s+action|action\s+required|urgent
 
 // Hosts that legitimately sit between the visible link text and the destination: email-marketing click trackers and mail-security link rewriters.
 const TRACKERS = /(^|\.)(rs6\.net|constantcontact\.com|ccsend\.com|cmail\d*\.com|mailchimp\.com|list-manage\.com|mcsv\.net|campaign-archive\.com|sendgrid\.net|sendgrid\.com|mailgun\.org|brevo\.com|sendinblue\.com|hubspotlinks\.com|hs-sites\.com|hubspotemail\.net|hubspot\.com|createsend\.com|cmail19\.com|klaviyo\.com|exct\.net|marketo\.com|mktotrk\.com|e2ma\.net|avanan\.click|safelinks\.protection\.outlook\.com|urldefense\.com|urldefense\.proofpoint\.com|mimecast\.com|barracudanetworks\.com|linkedin\.com|lnkd\.in)$/i;
+/** The `authFail` input, from a message's Authentication-Results header. A DMARC pass on Google's own verdict wins: it proves the From
+ *  domain, while SPF alone errors or fails on plenty of real mail (a broken SPF record flagged every @crecotx.com email on 2026-12-17). */
+export function authFailed(header: string): boolean {
+  if (/^\s*mx\.google\.com\s*;/i.test(header) && /;\s*dmarc=pass\b/i.test(header)) return false;
+  return /\b(spf|dkim|dmarc)=(fail|softfail|permerror)\b/i.test(header);
+}
+
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const domainOf = (email: string) => (email.split('@')[1] ?? '').toLowerCase().replace(/[>\s]/g, '');
 const parse = (raw: string) => {
