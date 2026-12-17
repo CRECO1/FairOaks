@@ -8,7 +8,7 @@ import { ndjsonParser, CONFIRMED_ID_PREFIX } from '@/lib/copilot-stream';
 
 // The in-CRM copilot: a slide-out chat that talks to /api/crm/assistant, which runs a
 // Claude tool-use loop over the agent's CRM. Writes are confirmed before they run.
-type Block = { type: string; id?: string; text?: string; name?: string; input?: unknown; copilot_attachment?: AttachmentRef };
+type Block = { type: string; id?: string; text?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; copilot_attachment?: AttachmentRef };
 type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 /** A write the copilot has queued. `id` is the server's signed approval ticket: sending
  *  it back is what authorises that exact call, so it is never inspected here. */
@@ -93,6 +93,19 @@ function attachmentsOf(content: string | Block[]): AttachmentRef[] {
   if (typeof content === 'string') return [];
   return content.filter(b => b.type === 'text' && b.copilot_attachment).map(b => b.copilot_attachment as AttachmentRef);
 }
+/** Email drafts this message saved (the results of save_email_draft calls): each gets an "Open draft" button. */
+function draftsOf(content: string | Block[], saveIds: Set<string>): { id: string; subject: string }[] {
+  if (typeof content === 'string') return [];
+  const out: { id: string; subject: string }[] = [];
+  for (const b of content) {
+    if (b.type !== 'tool_result' || !b.tool_use_id || !saveIds.has(b.tool_use_id) || typeof b.content !== 'string') continue;
+    try {
+      const r = JSON.parse(b.content) as { ok?: boolean; draft_id?: unknown; subject?: unknown };
+      if (r?.ok && typeof r.draft_id === 'string' && !out.some(d => d.id === r.draft_id)) out.push({ id: r.draft_id, subject: typeof r.subject === 'string' ? r.subject : '' });
+    } catch { /* not a draft result */ }
+  }
+  return out;
+}
 const kindIcon = (name: string) => { const k = attachmentInfo(name)?.kind; return k === 'image' ? '🖼️' : k === 'pdf' ? '📄' : k === 'xlsx' ? '📊' : k === 'docx' ? '📝' : '📎'; };
 const prettySize = (n: number) => (n > 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 /** A file the agent is attaching to their next message. */
@@ -114,10 +127,11 @@ const TOOL_LABEL: Record<string, string> = {
   create_contact: 'added a contact', update_contact: 'updated a contact', create_property: 'added a property',
   read_document: 'read a document', fill_document: 'filled in a document', edit_loi: 'edited a letter of intent', draft_campaign: 'drafted a campaign',
   get_file_link: 'got a file link', list_deal_files: 'looked at the deal’s files', save_preference: 'saved a preference', forget_preference: 'removed a preference',
+  save_email_draft: 'saved an email draft', list_email_drafts: 'looked at your drafts',
   open_record: 'opened a record', create_deal: 'created a deal', update_deal: 'updated a deal', web_search: 'searched the web', web_fetch: 'read a web page',
 };
 
-export default function AssistantPanel({ token, userId, prefill, onClose, onNavigate, onOpenRecord, onRefresh }: {
+export default function AssistantPanel({ token, userId, prefill, onClose, onNavigate, onOpenRecord, onRefresh, onOpenDraft }: {
   token?: string;
   /** A question to place in the box, ready to send (never sent by itself). `n` changes each time, so the same text can be offered twice. */
   prefill?: { text: string; n: number } | null;
@@ -130,6 +144,8 @@ export default function AssistantPanel({ token, userId, prefill, onClose, onNavi
   onOpenRecord?: (kind: 'deal' | 'contact', id: string, tab?: string) => void;
   /** A confirmed write changed deals or contacts: reload them so the screen matches. */
   onRefresh?: (scope: 'deals' | 'contacts' | 'drive') => void;
+  /** Open one of the agent's saved email drafts in the email window. */
+  onOpenDraft?: (draftKey: string) => void;
 }) {
   // Restored synchronously on first render so the log is already there when the panel opens.
   const restored = useRef<Saved | null | undefined>(undefined);
@@ -364,10 +380,27 @@ export default function AssistantPanel({ token, userId, prefill, onClose, onNavi
   }
 
   // Render each turn: user text, assistant text, and a subtle line of what tools ran.
+  const saveIds = new Set<string>();
+  for (const m of messages) if (typeof m.content !== 'string') for (const b of m.content) if (b.type === 'tool_use' && b.name === 'save_email_draft' && b.id) saveIds.add(b.id);
   const bubbles = messages.map((m, i) => {
     const txt = textOf(m.content);
     const tools = toolsOf(m.content);
     const atts = attachmentsOf(m.content);
+    const drafts = onOpenDraft ? draftsOf(m.content, saveIds) : [];
+    if (drafts.length) return (
+      <div key={i} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, marginBottom: 10 }}>
+        {drafts.map(d => (
+          <button key={d.id} type="button" onClick={() => onOpenDraft?.(d.id)}
+            style={{ display: 'flex', alignItems: 'center', gap: 10, maxWidth: '86%', minHeight: 44, textAlign: 'left', background: 'var(--k-fff)', border: `1px solid ${GOLD}`, borderRadius: 12, padding: '8px 13px', cursor: 'pointer', fontFamily: 'inherit' }}>
+            <span aria-hidden style={{ fontSize: 17 }}>✉️</span>
+            <span style={{ minWidth: 0 }}>
+              <span style={{ display: 'block', fontSize: 13.5, fontWeight: 700, color: GOLD }}>Open draft</span>
+              {d.subject && <span style={{ display: 'block', fontSize: 12.5, color: 'var(--k-6b7280)', overflowWrap: 'anywhere' }}>{d.subject}</span>}
+            </span>
+          </button>
+        ))}
+      </div>
+    );
     if (!txt && tools.length === 0 && atts.length === 0) return null; // tool_result turns
     return (
       <div key={i} style={{ display: 'flex', justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start', marginBottom: 10 }}>

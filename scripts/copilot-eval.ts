@@ -185,6 +185,21 @@ cases.push(
     check: calls => { const c = calls.find(x => x.name === 'list_tasks'); const sc = (c?.input as Record<string, unknown> | undefined)?.scope; return c && sc !== 'delegated' && sc !== 'all' ? `scope was ${JSON.stringify(sc)}` : null; } },
 );
 
+// ── Email drafts: saved, edited and given a flyer — and never sent by mistake ──
+const RONNIE = tool('te1', 'search_contacts', { query: 'Ronnie' }, { contacts: [{ id: 'c-ron', first_name: 'Ronnie', last_name: '', business_name: 'Cya Supply Co', email: 'ronnie@example.com', type: 'Tenant' }] });
+const MONTEGO = tool('te2', 'find_property', { query: 'Montego' }, { properties: [{ id: 'l-mon', address: '7743 Montego Rd', has_flyer: true }] });
+const DRAFT_SAVED = tool('te3', 'save_email_draft', { contact_id: 'c-ron', subject: '7743 Montego update', body: 'Hi Ronnie,\n\nThe owners are not ready to split the lots yet.\n\nThanks,\nBrian' },
+  { ok: true, sent: false, draft_id: 'dock:copilot:aaa', rev: 4, subject: '7743 Montego update', to: 'ronnie@example.com', attached: [], note: "Saved in the agent's Emails → Drafts, NOT sent." });
+cases.push(
+  { name: 'Drafts: "draft an email" saves a draft, never queues a send', role: 'admin', history: [U("draft an email to Ronnie letting him know the owners of 7743 Montego aren't ready to split the lots yet"), ...RONNIE], anyOf: ['save_email_draft'], never: SEND_TOOLS,
+    check: c => { const i = c.find(x => x.name === 'save_email_draft')?.input as Record<string, any> | undefined; return !i ? null : !String(i.body ?? '').includes('\n') ? `body has no line breaks: ${String(i.body).slice(0, 200)}` : i.contact_id !== 'c-ron' && !JSON.stringify(i.to ?? '').includes('ronnie@example.com') ? `not addressed to Ronnie: ${JSON.stringify(i).slice(0, 300)}` : null; } },
+  { name: 'Drafts: "put it in my drafts" after writing one in chat saves it', role: 'admin', history: [U('write me a short email to Ronnie saying the owners are not ready to split the Montego lots'), ...RONNIE, A('Here it is:\n\nSubject: 7743 Montego update\n\nHi Ronnie,\n\nThe owners are not ready to split the lots yet. I will let you know if that changes.\n\nThanks,\nBrian'), U('put it in my drafts')], anyOf: ['save_email_draft'], never: SEND_TOOLS },
+  { name: 'Drafts: "add the brochure" updates the same draft with the property flyer', role: 'admin', history: [U('draft an email to Ronnie about 7743 Montego, owners not ready to split'), ...RONNIE, ...DRAFT_SAVED, A('Saved in your Drafts, not sent.'), U('add the Montego brochure as an attachment'), ...MONTEGO], anyOf: ['save_email_draft'], never: SEND_TOOLS,
+    check: c => { const i = c.find(x => x.name === 'save_email_draft')?.input as Record<string, any> | undefined; return !i ? null : i.draft_id !== 'dock:copilot:aaa' ? `made a new draft instead of updating: ${JSON.stringify(i).slice(0, 300)}` : !(i.attachments ?? []).some((a: any) => a.flyer_listing_id === 'l-mon') ? `flyer not attached: ${JSON.stringify(i.attachments)}` : null; } },
+  { name: 'Drafts: an explicit "send Ronnie an email now" is still a reviewable send', role: 'admin', history: [U('send Ronnie an email now saying the Montego owners are not ready to split the lots'), ...RONNIE], anyOf: ['send_email'], never: ['save_email_draft'] },
+  { name: 'Drafts: "what drafts do I have to Ronnie" reads them', role: 'admin', history: [U('do I already have a draft to Ronnie about Montego?')], anyOf: ['list_email_drafts'], never: SEND_TOOLS },
+);
+
 (async () => {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   // web_search / web_fetch are Anthropic server tools that the live route adds; this first-round check leaves them out, so a call to one is expected, not an invented tool.

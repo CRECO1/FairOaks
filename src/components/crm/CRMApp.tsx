@@ -45,7 +45,7 @@ import { htmlToText } from '@/lib/html-text';
 import { gmailSignatureBlock } from '@/lib/agent-signature';
 import { checkRepeat, draftFields, draftRefusal, repeatDialog, type SendOpts, type SendResult } from '@/lib/repeat-dialog';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
-import { setDraftAuth, syncDrafts, onDraftsChanged, listDrafts, type EmailDraft } from '@/lib/email-drafts';
+import { setDraftAuth, syncDrafts, onDraftsChanged, listDrafts, fetchDraft, takeServerDraft, getDraft, draftUnsynced, type EmailDraft } from '@/lib/email-drafts';
 import dynamic from 'next/dynamic';
 import DealMeetings from '@/components/crm/DealMeetings';
 import ContactComms from '@/components/crm/ContactComms';
@@ -1681,6 +1681,17 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     } else {
       openCompose({ resumeKey: d.key });
     }
+  }
+
+  // A draft the Copilot saved on the server: bring it into this browser first (unless this browser holds unsaved words for it),
+  // then open it like any other draft.
+  async function openCopilotDraft(key: string) {
+    const f = await fetchDraft(key);
+    if (f?.row) { if (!getDraft(key) || !draftUnsynced(key)) takeServerDraft(key, f.row); }
+    else if (f) { showToast(f.mark ? 'That email was already sent.' : 'That draft was discarded.'); return; }
+    else if (!getDraft(key)) { showToast('Couldn’t load that draft — check your connection and try again.'); return; }
+    const d = getDraft(key);
+    if (d) void resumeDraft(d);
   }
 
   function syncGmailSignature() {
@@ -16497,6 +16508,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
           prefill={copilotPrefill}
           onClose={() => setAssistantOpen(false)}
           onRefresh={scope => { if (scope === 'drive') { window.dispatchEvent(new Event('crm:drive-updated')); return; } if (!profile) return; if (scope === 'deals') loadDeals(profile); else loadClients(profile); }}
+          onOpenDraft={key => { setAssistantOpen(false); setMobileMenuOpen(false); void openCopilotDraft(key); }}
           onOpenRecord={(kind, id, tab) => {
             setMobileMenuOpen(false);
             if (kind === 'deal') {

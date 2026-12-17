@@ -2,6 +2,7 @@
 // runs server-side as the signed-in agent, scoped to their business unit (super_admins,
 // who have no unit, see everything). Read tools run automatically; WRITE_TOOLS mutate data
 // and are gated behind an explicit confirmation in the API route.
+import crypto from 'crypto';
 import { lockedClientIds, markLocked, ownDealsOnly } from '@/lib/crm-auth';
 import { dateProblem, dayLabel } from '@/lib/copilot-dates';
 import { ATT_BUCKET, findAttachmentById } from '@/lib/copilot-attachments';
@@ -23,6 +24,9 @@ import { criteriaFromRow, describeCriteria, displayName, FIT_LABEL, hasCriteria 
 import { canAct, canSee, composeMatchEmail, deliverMatchEmail, loadCandidates, loadMatchState, loadTenant, tenantNames } from '@/lib/matchmaker/server';
 import { dropWalledTasks, taskWalled, walledTaskOwners, type TaskLike } from '@/lib/task-walls';
 import { safeObjectName } from '@/lib/safe-object-name';
+import { emailBodyHtml } from '@/lib/copilot-email-html';
+import { listEmailDrafts, saveEmailDraft, type DraftFile } from '@/lib/copilot-email-drafts';
+import { htmlToText } from '@/lib/html-text';
 import { parseSheetInput, contactValues, buildXlsx, freeFileName, SHEET_MAX_ROWS, type SheetSpec } from '@/lib/copilot-sheet';
 
 // token + origin let tools reuse the CRM's own HTTP endpoints (lease-draft, envelopes,
@@ -115,10 +119,17 @@ const EMAIL_ATT_MAX = 3 * 1024 * 1024;
 const MAIL_MIME: Record<string, string> = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', csv: 'text/csv', txt: 'text/plain' };
 const asciiName = (n: string) => n.replace(/[\u2013\u2014]/g, '-').replace(/[^\x20-\x7e]/g, '').replace(/["\\\r\n]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100) || 'attachment';
 
-/** Where one referenced file lives, after the same access checks a read of it would get: a saved document's PDF, a file on a deal, or a file attached to this chat. */
+/** Where one referenced file lives, after the same access checks a read of it would get: a saved document's PDF, a file on a deal, a property's flyer, or a file attached to this chat. */
 async function locateFile(db: SupabaseClient, ctx: AgentCtx, r: Record<string, any>): Promise<{ bucket: string; path: string; name: string; unreadable: string } | { error: string }> {
-  const given = ['submission_id', 'deal_file_id', 'attachment_id'].filter(k => r?.[k]);
-  if (given.length !== 1) return { error: 'Each file needs exactly one of submission_id, deal_file_id or attachment_id.' };
+  const given = ['submission_id', 'deal_file_id', 'attachment_id', 'flyer_listing_id'].filter(k => r?.[k]);
+  if (given.length !== 1) return { error: 'Each file needs exactly one of submission_id, deal_file_id, attachment_id or flyer_listing_id.' };
+  if (r.flyer_listing_id) {
+    const { data: l } = await db.from('crm_listings').select('*').eq('id', r.flyer_listing_id).maybeSingle();
+    if (!l || (ctx.businessUnit && l.business_unit !== ctx.businessUnit) || !canSeeListing(l, ctx)) return { error: 'Property not found' };
+    const label = String(l.name || l.address || 'Property').replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150) || 'Property';
+    if (!l.flyer_path) return { error: `“${label}” has no flyer or brochure PDF saved on it yet.` };
+    return { bucket: 'listing-files', path: l.flyer_path as string, name: `${label} — Flyer.pdf`, unreadable: `Could not read the flyer for “${label}”.` };
+  }
   if (r.submission_id) {
     const { data: sub } = await db.from('crm_form_submissions').select('id, title, filled_path, source_path, deal_id, business_unit').eq('id', r.submission_id).maybeSingle();
     if (!sub || (sub.deal_id && (await hiddenDeals(db, ctx)).includes(sub.deal_id as string))) return { error: 'Document not found' };
@@ -138,6 +149,37 @@ async function locateFile(db: SupabaseClient, ctx: AgentCtx, r: Record<string, a
   const att = await findAttachmentById(db, ctx.userId, String(r.attachment_id));
   if (!att) return { error: 'I can’t find that attachment any more (they’re kept for a few days) — ask the agent to attach it again.' };
   return { bucket: ATT_BUCKET, path: att.path, name: att.name, unreadable: 'Could not read the attachment.' };
+}
+
+/** The files the Copilot named for a draft, in the shape a draft keeps them. Each is access-checked here and again by the send route when the agent sends it. */
+async function resolveDraftFiles(db: SupabaseClient, ctx: AgentCtx, refs: Record<string, any>[]): Promise<{ files: DraftFile[] } | { error: string }> {
+  const located: { r: Record<string, any>; loc: { bucket: string; path: string; name: string; unreadable: string } }[] = [];
+  for (const r of refs) {
+    const loc = await locateFile(db, ctx, r);   // every file is checked before anything is copied
+    if ('error' in loc) return { error: loc.error };
+    located.push({ r, loc });
+  }
+  const files: DraftFile[] = [];
+  for (const { r, loc } of located) {
+    const ext = (loc.name.split('.').pop() ?? '').toLowerCase();
+    const type = MAIL_MIME[ext] ?? 'application/octet-stream';
+    if (r.flyer_listing_id) { files.push({ kind: 'listing_flyer', id: String(r.flyer_listing_id), name: loc.name, size: null, type, sub: 'Property flyer' }); continue; }
+    if (r.deal_file_id) { files.push({ kind: 'deal_doc', id: String(r.deal_file_id), name: loc.name, size: null, type, sub: 'Uploaded to the deal' }); continue; }
+    if (r.submission_id) {
+      const { data: s } = await db.from('crm_form_submissions').select('deal_id, filled_path').eq('id', r.submission_id).maybeSingle();
+      if (s?.deal_id && s.filled_path) { files.push({ kind: 'form', id: String(r.submission_id), name: loc.name, size: null, type, sub: 'Form on the deal' }); continue; }
+    }
+    // A chat attachment, or a document that isn't on a deal: copied in as one of the agent's own uploads for this email.
+    const { data, error } = await db.storage.from(loc.bucket).download(loc.path);
+    if (error || !data) return { error: loc.unreadable };
+    const buf = Buffer.from(await data.arrayBuffer());
+    if (buf.length > 15 * 1024 * 1024) return { error: `“${loc.name}” is too large to email (15 MB max per file).` };
+    const path = `pending/${ctx.userId}/${crypto.randomUUID()}/${safeObjectName(loc.name)}`;
+    const up = await db.storage.from('email-attachments').upload(path, buf, { contentType: type });
+    if (up.error) return { error: `Could not put “${loc.name}” on the draft just now.` };
+    files.push({ kind: 'upload', id: path, name: loc.name, size: buf.length, type });
+  }
+  return { files };
 }
 
 async function loadEmailAttachments(db: SupabaseClient, ctx: AgentCtx, refs: unknown): Promise<{ files: { name: string; mimeType: string; data: string; size: number }[] } | { error: string }> {
@@ -699,12 +741,25 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { submission_id: { type: 'string' }, signers: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, email: { type: 'string' }, role: { type: 'string' } }, required: ['name', 'email'] } }, message: { type: 'string' } }, required: ['submission_id', 'signers'] } },
 
   // ── Comms & scheduling (Layer 3) ──────────────────────────────────────────
-  { name: 'send_email', description: "Send an email to a contact from the agent's own Gmail, optionally with documents attached (a saved document or LOI as a PDF, a deal file, or a file the agent attached to the chat). Write the full email yourself. WRITE + OUTWARD — this emails a real person, but calling this tool only QUEUES it: the agent sees a confirmation card with the recipient, subject, full body and attachment names, and NOTHING is sent until they click Confirm. So when the agent wants to review it first, queue it — don't hold it back.",
-    input_schema: { type: 'object', properties: { contact_id: { type: 'string', description: 'The contact to email (their email is looked up)' }, subject: { type: 'string' }, body: { type: 'string', description: 'The complete email body — write it in full, no placeholders. Plain text or simple HTML.' },
+  { name: 'send_email', description: "Send an email to a contact from the agent's own Gmail, optionally with documents attached (a saved document or LOI as a PDF, a deal file, or a file the agent attached to the chat). Write the full email yourself. WRITE + OUTWARD — this emails a real person, but calling this tool only QUEUES it: the agent sees a confirmation card with the recipient, subject, full body and attachment names, and NOTHING is sent until they click Confirm. Use it when the agent wants the email SENT. When they ask for a draft, or for it to be in their drafts, use save_email_draft instead.",
+    input_schema: { type: 'object', properties: { contact_id: { type: 'string', description: 'The contact to email (their email is looked up)' }, subject: { type: 'string' }, body: { type: 'string', description: 'The complete email body — write it in full, no placeholders, laid out like a real email: greeting on its own line, a blank line between paragraphs, "- " for bullet points, sign-off on its own lines. **bold** and [text](https://link) work. No subject line in here and no signature block (their Gmail signature is added).' },
       deal_id: { type: 'string', description: 'Optional: the deal this email is about, so it is logged on that deal too.' },
       cc: { type: 'array', items: { type: 'string' }, description: 'Optional extra recipients (email addresses) to copy.' },
       email_only: { type: 'boolean', description: 'Set true ONLY when the agent explicitly asked for a plain email about a meeting instead of a calendar invite. Meeting invites go through schedule_event.' },
-      attachments: { type: 'array', description: 'Optional files to attach (about 3 MB total). Each item has exactly ONE of: submission_id (a saved CRM document or Letter of Intent — its PDF is attached), deal_file_id (a file on a deal\'s Docs tab), attachment_id (a file the agent attached to this chat).', items: { type: 'object', properties: { submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' } } } } }, required: ['contact_id', 'subject', 'body'] } },
+      attachments: { type: 'array', description: 'Optional files to attach. Each item has exactly ONE of: flyer_listing_id (the flyer / brochure PDF saved on a property — the property\'s id; get_property shows flyer_path when it has one), submission_id (a saved CRM document or Letter of Intent — its PDF is attached), deal_file_id (a file on a deal\'s Docs tab), attachment_id (a file the agent attached to this chat). Flyers can be up to 15 MB; the other kinds about 3 MB in total.', items: { type: 'object', properties: { flyer_listing_id: { type: 'string' }, submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' } } } } }, required: ['contact_id', 'subject', 'body'] } },
+  { name: 'save_email_draft', description: "Write an email and save it in the agent's own drafts (Emails → Drafts), ready for them to open, edit and send. Nothing is sent and no confirmation is needed: it runs right away. This is the tool for \"draft an email to…\", \"write up an email\", \"put it in my drafts\", \"save it as a draft\". To change a draft that already exists (\"make it shorter\", \"add the brochure\", \"cc Zack\"), pass its draft_id and only what changes — never save a second copy.",
+    input_schema: { type: 'object', properties: {
+      contact_id: { type: 'string', description: 'The contact it is to; their email address is filled in. Omit if the agent gave an address (use to) or nobody yet.' },
+      to: { type: 'array', items: { type: 'string' }, description: 'Recipient email addresses, when not (or not only) a contact. On an update this replaces the To line.' },
+      cc: { type: 'array', items: { type: 'string' }, description: 'Cc email addresses. On an update this replaces the Cc line.' },
+      subject: { type: 'string', description: 'Required for a new draft. On an update, only if it changes (needs rev).' },
+      body: { type: 'string', description: 'Required for a new draft; on an update, the complete new body and only if the wording changes (needs rev). Laid out like a real email: greeting on its own line, a blank line between paragraphs, "- " for bullet points, sign-off on its own lines. **bold** and [text](https://link) work. No placeholders and no signature block (their Gmail signature is added when they send).' },
+      attachments: { type: 'array', description: 'Files to put on the draft (added to any already there). Each item has exactly ONE of: flyer_listing_id (the flyer / brochure PDF saved on a property), submission_id, deal_file_id, attachment_id.', items: { type: 'object', properties: { flyer_listing_id: { type: 'string' }, submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' } } } },
+      remove_attachments: { type: 'array', items: { type: 'string' }, description: 'On an update: file names to take off the draft.' },
+      draft_id: { type: 'string', description: 'The draft to change, from an earlier save_email_draft or list_email_drafts. Omit for a new draft.' },
+      rev: { type: 'number', description: 'The rev that came with draft_id. Required when changing the subject or body, so the agent\'s own edits are never overwritten.' } } } },
+  { name: 'list_email_drafts', description: "The agent's own saved email drafts, newest first, with draft_id, rev, recipients, subject, text and attached file names. Use it to find a draft they want changed (\"the email to Ronnie in my drafts\") when you don't already have its draft_id, or to answer what is in their drafts. READ-ONLY.",
+    input_schema: { type: 'object', properties: { query: { type: 'string', description: 'Optional words from the recipient, subject or text.' } } } },
   { name: 'schedule_event', description: "Add an event to the agent's Google Calendar on a given date. WRITE. ALWAYS pass `time` when the agent gave a time of day (an event with no time is all-day, and a time left in the notes does not move it). Times are Central. Optionally tie it to a contact.",
     input_schema: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: 'YYYY-MM-DD — copy it from the calendar table in your instructions, never count days yourself' }, weekday: { type: 'string', description: 'The day of the week the agent SAID (e.g. "Wednesday"), if they named one. The system checks it against `date` and refuses a mismatch. Omit if they gave only a date.' }, time: { type: 'string', description: 'Start time of day, Central — e.g. 13:30 or 1:30 PM. Omit only for an all-day event.' }, duration_minutes: { type: 'number', description: 'Length in minutes (default 60)' }, location: { type: 'string' }, attendees: { type: 'array', items: { type: 'string' }, description: 'Guest email addresses. With a time, Google emails each a real calendar invite. Look them up with search_contacts — never guess an address.' }, confirmed_unlisted_emails: { type: 'boolean', description: 'Set true ONLY after the agent has confirmed, in chat, an attendee address that is not on any CRM contact or teammate.' }, notes: { type: 'string' }, contact_id: { type: 'string' } }, required: ['title', 'date'] } },
 
@@ -1893,10 +1948,18 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         const { data: agent } = await db.from('crm_profiles').select('first_name, last_name').eq('id', ctx.userId).single();
         const agentName = `${agent?.first_name ?? ''} ${agent?.last_name ?? ''}`.trim();
         let attachments: { name: string; mimeType: string; data: string }[] = [], names: string[] = [];
+        // Flyers are big: the send route attaches them itself from storage, so they never ride in the request body.
+        const crmAttachments: { kind: 'listing_flyer'; id: string }[] = [];
         if (Array.isArray(input.attachments) && input.attachments.length) {
-          const loaded = await loadEmailAttachments(db, ctx, input.attachments);
+          const refs = input.attachments as Record<string, any>[];
+          for (const f of refs.filter(x => x?.flyer_listing_id)) {
+            const loc = await locateFile(db, ctx, f);
+            if ('error' in loc) return j({ error: loc.error });
+            crmAttachments.push({ kind: 'listing_flyer', id: String(f.flyer_listing_id) }); names.push(loc.name);
+          }
+          const loaded = await loadEmailAttachments(db, ctx, refs.filter(x => !x?.flyer_listing_id));
           if ('error' in loaded) return j({ error: loaded.error });
-          attachments = loaded.files.map(({ name, mimeType, data }) => ({ name, mimeType, data })); names = loaded.files.map(f => f.name);
+          attachments = loaded.files.map(({ name, mimeType, data }) => ({ name, mimeType, data })); names = [...names, ...loaded.files.map(f => f.name)];
         }
         let dealId: string | undefined;
         if (input.deal_id) {
@@ -1905,12 +1968,25 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
           dealId = String(input.deal_id);
         }
         const cc = Array.isArray(input.cc) ? input.cc.map(String).filter(Boolean).slice(0, 10) : undefined;
-        const r = await crmFetch(ctx, '/api/gmail/send', 'POST', { userId: ctx.userId, clientId: input.contact_id, ...(dealId ? { dealId } : {}), to: c.email, ...(cc?.length ? { cc } : {}), subject: input.subject, body: input.body, agentName, ...(attachments.length ? { attachments } : {}) });
+        const r = await crmFetch(ctx, '/api/gmail/send', 'POST', { userId: ctx.userId, clientId: input.contact_id, ...(dealId ? { dealId } : {}), to: c.email, ...(cc?.length ? { cc } : {}), subject: input.subject, body: emailBodyHtml(input.body), agentName, ...(attachments.length ? { attachments } : {}), ...(crmAttachments.length ? { crmAttachments } : {}) });
         // The repeat warning (lib/gmail-send.ts): this person already got nearly this email in the last day. Only a person can say "Send again".
         if (!r.ok && r.data?.code === 'REPEAT') return j({ ok: false, sent: false, error: `${r.data.error} Do not retry, reword or resend it. Tell the agent it was NOT sent and why; if they do want a second copy, they can send it from the email window, which asks them to confirm.` });
         if (!r.ok) return j({ error: r.data?.error || 'Could not send the email — the agent may need to connect Gmail in Settings.' });
         await logCopilot(db, ctx, `Emailed ${c.email} — “${input.subject}”${names.length ? ` (attached: ${names.join(', ')})` : ''}`, input.contact_id);
         return j({ ok: true, sent: true, to: c.email, attached: names });
+      }
+      case 'list_email_drafts': return listEmailDrafts(db, ctx.userId, input.query);
+      case 'save_email_draft': {
+        let contact: { email: string | null; label: string } | null = null;
+        if (input.contact_id) {
+          const bad = await outOfWorkspace(db, ctx, 'crm_clients', String(input.contact_id), 'Contact'); if (bad) return bad;
+          const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, email').eq('id', input.contact_id).maybeSingle();
+          if (!c) return j({ error: 'Contact not found' });
+          contact = { email: (c.email as string | null)?.trim() || null, label: contactLabel(c) };
+        }
+        const out = await saveEmailDraft(input, { db, userId: ctx.userId, contact, resolveFiles: refs => resolveDraftFiles(db, ctx, refs as Record<string, any>[]) });
+        if (out.made) await logCopilot(db, ctx, `${out.made.updated ? 'Updated' : 'Saved'} an email draft${out.made.to ? ` to ${out.made.to}` : ''} — “${out.made.subject}” (not sent)`, input.contact_id ?? null);
+        return out.result;
       }
       // ── Matchmaker: a tenant's search against the Property DB ─────────────────────────────────────────────────────────────
       case 'search_property_db': {
@@ -2235,7 +2311,7 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         const { data, error } = await db.from('crm_campaigns').insert({
           name: String(input.name).trim(), description: input.description ?? null,
           type: 'email', frequency: 'one-time', status: 'draft',
-          email_subject: String(input.email_subject).trim(), email_body: stripActiveContent(String(input.email_body)),
+          email_subject: String(input.email_subject).trim(), email_body: stripActiveContent(emailBodyHtml(input.email_body)),
           business_unit: ctx.businessUnit ?? 'commercial', created_by: ctx.userId, sender_agent_id: ctx.userId,
           project_id: projectId, listing_id: listingId, send_date: sendDate, send_time: sendTime,
           hold_risky_addresses: true,   // same default as the campaign editor
@@ -2332,7 +2408,12 @@ export async function precheckWrite(name: string, input: Record<string, any>, ct
   }
   if (name === 'send_email' && !input.email_only) {
     const text = `${input.subject ?? ''} ${String(input.body ?? '').replace(/<[^>]+>/g, ' ')}`;
-    if (MEETING_WORDS.test(String(input.subject ?? '')) && WHEN_WORDS.test(text)) {
+    // "Great meeting you Tuesday" and "thanks for the tour today" are about a meeting that already happened: a follow-up, not an invite.
+    const subj = String(input.subject ?? '')
+      .replace(/\bmeeting (with )?(you|y['’]?all|u)\b/gi, ' ')
+      .replace(/\b(thanks?|thank you) for (the |your |our )?(time|tour|showing|walk-?through|site walk|site visit|meeting|lunch|appointment)\b/gi, ' ')
+      .replace(/\bfollow(ing)?[- ]?up\b.*$/i, ' ');
+    if (MEETING_WORDS.test(subj) && WHEN_WORDS.test(text)) {
       return j({ error: 'This email reads like a meeting invite (a meeting/tour/lunch with a date or time). Meeting invites are Google Calendar invites, not emails: call schedule_event with the date, start time, location and the guests as attendees. Only if the agent explicitly asked for a plain email instead, call send_email again with email_only: true.' });
     }
   }
@@ -2403,12 +2484,15 @@ async function describeWriteRichBase(name: string, input: Record<string, any>, c
       const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, email, business_unit').eq('id', input.contact_id).maybeSingle();
       if (c && (!ctx.businessUnit || c.business_unit === ctx.businessUnit) && !(await heldClientIds(db, ctx)).includes(String(input.contact_id))) {
         const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || c.business_name || 'contact';
-        const body = String(input.body ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const body = htmlToText(emailBodyHtml(input.body));
         const ccLine = Array.isArray(input.cc) && input.cc.length ? `\nCc: ${input.cc.join(', ')}` : '';
         let attLine = '';
         if (Array.isArray(input.attachments) && input.attachments.length) {
-          const loaded = await loadEmailAttachments(db, ctx, input.attachments);
-          attLine = 'error' in loaded ? `\n⚠️ Attachments: ${loaded.error}` : `\n📎 Attached: ${loaded.files.map(f => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`).join(', ')}`;
+          const refs = input.attachments as Record<string, any>[];
+          const flyers = await Promise.all(refs.filter(x => x?.flyer_listing_id).map(f => locateFile(db, ctx, f)));
+          const loaded = await loadEmailAttachments(db, ctx, refs.filter(x => !x?.flyer_listing_id));
+          const problem = flyers.map(f => ('error' in f ? f.error : '')).find(Boolean) || ('error' in loaded ? loaded.error : '');
+          attLine = problem || 'error' in loaded ? `\n⚠️ Attachments: ${problem}` : `\n📎 Attached: ${[...flyers.map(f => ('name' in f ? f.name : '')), ...loaded.files.map(f => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`)].join(', ')}`;
         }
         return `📧 Send from your Gmail to ${who} <${c.email ?? 'no email on file'}>${ccLine}\nSubject: ${input.subject}${attLine}\n\n${body}`;
       }
