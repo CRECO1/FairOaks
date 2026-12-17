@@ -130,7 +130,8 @@ import { segmentOf, SEGMENTS, SEGMENT_LABEL, type Segment } from '@/lib/contact-
 import { groupDuplicates, buildMatchIndex, addToMatchIndex, findMatches, pairKey, MATCH_REASON, type ContactMatch as DupMatch, type MatchContact } from '@/lib/contact-match';
 import { reachCounts } from '@/lib/contact-reach';
 import { heldBackNow } from '@/lib/campaign-delivery';
-import { AlreadyOnFile, DeliveryCards, DeliveryLine, HeldBackList, ImportReviewWindow, type ImportReview } from '@/components/crm/ContactQuality';
+import { OpenRate, OpensSummary, WhoOpened } from '@/components/crm/OpenStats';
+import { AlreadyOnFile, DeliveryLine, HeldBackList, ImportReviewWindow, type ImportReview } from '@/components/crm/ContactQuality';
 import { MergeContactsWindow, type MergeGroup } from '@/components/crm/MergeContacts';
 import { ContactsToComplete } from '@/components/crm/ContactsToComplete';
 import type { EmailNote } from '@/lib/contact-email-check';
@@ -1729,7 +1730,6 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [campaignSends, setCampaignSends] = useState<CampaignSend[]>([]);
   const [historySort, setHistorySort] = useState<HistorySort>('opens');
   // History rows whose exact open times are expanded (send id → open).
-  const [opensShown, setOpensShown] = useState<Record<string, boolean>>({});
   const [planSends, setPlanSends] = useState<ActionPlanSendRow[]>([]);
   const [planSendsLoading, setPlanSendsLoading] = useState(false);
   const [planHistorySort, setPlanHistorySort] = useState<HistorySort>('opens');
@@ -10599,7 +10599,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                               ) : null}
                               <div style={{ fontSize: (camp.engaged_count ?? 0) > 0 ? 11 : 12, color: 'var(--k-6b7280)', marginTop: (camp.engaged_count ?? 0) > 0 ? 3 : 0, whiteSpace: 'nowrap' }}>{sent} sent → {camp.engaged_count ?? 0} engaged</div>
                               {/* Zack 2026-10-30: make sure the open rate shows. Colored like Action Plans' rate (green 40%+, gold 20%+, red below). */}
-                              {camp.open_rate != null && <div title="Apple Mail opens every email it delivers, so opens overstate real reads" style={{ fontSize: 12.5, fontWeight: 700, marginTop: 2, color: camp.open_rate >= 40 ? 'var(--k-16a34a)' : camp.open_rate >= 20 ? '#c9922c' : '#ef4444', whiteSpace: 'nowrap' }}>{camp.open_rate}% opened{camp.click_rate != null ? <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> · {camp.click_rate}% clicked</span> : ''}</div>}
+                              {camp.open_rate != null && <div style={{ marginTop: 6 }}><OpenRate rate={camp.open_rate} width={118} sub={camp.click_rate != null ? `${camp.click_rate}% clicked` : undefined} /></div>}
                               {/* Delivery health (src/lib/campaign-delivery.ts): who bounced, and who the sender held back instead of mailing. */}
                               <DeliveryLine bounced={camp.bounce_count} rate={camp.bounce_rate} held={camp.held_count} />
                             </div>
@@ -11335,131 +11335,30 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         const heldCount = heldBackNow(campaignSends).length;
                         const bouncedCount = activeCampaign?.bounce_count ?? 0;
                         const bounceRate = activeCampaign?.bounce_rate ?? null;
-                        const openRate = trackedCount > 0 ? Math.round((openedCount / trackedCount) * 100) : null;
                         return (
                           <div>
-                            {/* Stats cards */}
                             {trackedCount > 0 && (
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: 10, marginBottom: 20 }}>
-                                {/* Lead with what is real. "Opens" are inflated — Apple Mail marks every delivered email as opened — so a 43% open
-                                    rate next to a 4% click rate used to read as a great result. Clicks and engaged people come first; opens are
-                                    shown, muted, with the caveat. */}
-                                <div style={{ background: 'var(--k-fffdf7)', border: '1px solid var(--k-f0e2c4)', borderRadius: 12, padding: '14px 12px', textAlign: 'center', gridColumn: 'span 2' }}>
-                                  <div style={{ fontSize: 11, color: 'var(--k-9a6e18)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Real click rate</div>
-                                  <div style={{ fontSize: 32, fontWeight: 700, color: '#9A6E18', fontFamily: "'Cormorant Garamond',serif", lineHeight: 1 }}>{activeCampaign?.click_rate != null ? `${activeCampaign.click_rate}%` : '—'}</div>
-                                  <div style={{ height: 4, background: 'var(--k-f3e9d0)', borderRadius: 4, overflow: 'hidden', margin: '10px 0 4px' }}>
-                                    <div style={{ height: '100%', width: `${Math.min(100, (activeCampaign?.click_rate ?? 0) * 4)}%`, background: '#c9922c', borderRadius: 4, transition: 'width .5s' }} />
-                                  </div>
-                                  <div style={{ fontSize: 11, color: '#c9a86a' }}>{activeCampaign?.click_count ?? 0} of {trackedCount} clicked · spam-filter checks excluded</div>
-                                </div>
-                                {/* Sent */}
-                                <div style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
-                                  <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Sent</div>
-                                  <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-111)' }}>{trackedCount}</div>
-                                </div>
-                                {/* Engaged people */}
-                                <div style={{ background: 'var(--k-f0fdf4)', border: '1px solid var(--k-bbf7d0)', borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
-                                  <div style={{ fontSize: 11, color: 'var(--k-16a34a)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Engaged</div>
-                                  <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-15803d)' }}>{activeCampaign?.engaged_count ?? 0}</div>
-                                  <div style={{ fontSize: 11, color: '#6ee7b7' }}>clicks, views, calls</div>
-                                </div>
-                                {/* Opens — muted on purpose */}
-                                <div title="Apple Mail opens every email it delivers, so opens overstate real reads" style={{ background: 'var(--k-fafafa)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
-                                  <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Opened*</div>
-                                  <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-6b7280)' }}>{openedCount}</div>
-                                  <div style={{ fontSize: 11, color: 'var(--k-b0b0b0)' }}>{openRate}% · inflated</div>
-                                </div>
-                                {/* Unopened */}
-                                <div style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
-                                  <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Unopened</div>
-                                  <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-6b7280)' }}>{trackedCount - openedCount}</div>
-                                </div>
-                                {/* Delivery health: who bounced (the sender pauses a campaign at 8%) and who was held back instead of mailed */}
-                                <DeliveryCards bounced={bouncedCount} rate={bounceRate} held={heldCount} onSeeHeld={() => setCampaignTab('enrolled')} />
-                                {failedCount > 0 && (
-                                  <div style={{ background: 'var(--k-fff5f5)', border: '1px solid var(--k-fecaca)', borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
-                                    <div style={{ fontSize: 11, color: '#ef4444', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Failed</div>
-                                    <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-dc2626)' }}>{failedCount}</div>
-                                  </div>
-                                )}
-                              </div>
+                              <OpensSummary isMobile={isMobile} opened={openedCount} tracked={trackedCount}
+                                stats={[
+                                  { label: 'Sent', value: trackedCount },
+                                  { label: 'Real click rate', value: activeCampaign?.click_rate != null ? `${activeCampaign.click_rate}%` : '—', sub: `${activeCampaign?.click_count ?? 0} clicked · spam checks excluded` },
+                                  { label: 'Engaged', value: activeCampaign?.engaged_count ?? 0, sub: 'clicks, views, calls' },
+                                ]}
+                                bounced={bouncedCount} bounceRate={bounceRate} held={heldCount} failed={failedCount}
+                                onSeeHeld={() => setCampaignTab('enrolled')} />
                             )}
-
-                            {/* Send rows */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px 2px' }}>
-                              <span style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600 }}>Order</span>
-                              {([['opens', 'Most opens'], ['latest', 'Latest open']] as [HistorySort, string][]).map(([v, l]) => (
-                                <button key={v} onClick={() => setHistorySort(v)} aria-pressed={historySort === v}
-                                  style={{ fontSize: 12, fontWeight: 700, padding: '5px 11px', borderRadius: 999, cursor: 'pointer', border: `1px solid ${historySort === v ? '#c9922c' : 'var(--k-e5e7eb)'}`, background: historySort === v ? '#c9922c' : 'var(--k-fff)', color: historySort === v ? '#fff' : 'var(--k-374151)' }}>{l}</button>
-                              ))}
-                              <span style={{ fontSize: 11.5, color: 'var(--k-9ca3af)' }}>{historySort === 'opens' ? 'Most-opened lead first, stepping down' : 'Most recent opener first, stepping back in time'} — then not opened{failedCount > 0 ? ', failed last' : ''}.</span>
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              {[...campaignSends].sort(historyOrder(historySort)).map(s => {
+                            <WhoOpened key={activeCampaign?.id} isMobile={isMobile} sort={historySort} onSort={setHistorySort}
+                              rows={[...campaignSends].sort(historyOrder(historySort)).map(s => {
                                 const client = clients.find(c => c.id === s.client_id);
-                                const displayName = client ? ([client.first_name, client.last_name].filter(Boolean).join(' ') || client.business_name || client.email || 'Unknown') : 'Unknown';
-                                const subName = client?.business_name && (client.first_name || client.last_name) ? client.business_name : null;
-                                const initial = displayName[0]?.toUpperCase() || '?';
-                                const isOpened = !!s.opened_at;
-                                const isTracked = !!s.tracking_id;
-                                const isFailed = s.status === 'failed';
-                                const times = s.open_times ?? [];
-                                const shown = !!opensShown[s.id];
-                                return (
-                                  <div key={s.id}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: isOpened ? 'var(--k-f0fdf4)' : isFailed ? 'var(--k-fff5f5)' : 'var(--k-fff)', borderRadius: shown ? '10px 10px 0 0' : 10, borderLeft: `3px solid ${isOpened ? '#22c55e' : isFailed ? '#ef4444' : 'var(--k-e5e7eb)'}` }}>
-                                    {/* Avatar */}
-                                    <div style={{ width: 36, height: 36, borderRadius: '50%', background: isOpened ? 'var(--k-dcfce7)' : 'var(--k-f3f4f6)', color: isOpened ? 'var(--k-16a34a)' : 'var(--k-6b7280)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, flexShrink: 0 }}>
-                                      {initial}
-                                    </div>
-
-                                    {/* Name + sub */}
-                                    <div style={{ flex: 1, minWidth: 0 }}>
-                                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName}</div>
-                                      {subName && <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{subName}</div>}
-                                      {isFailed && s.error_message && <div style={{ fontSize: 11, color: '#ef4444', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.error_message}</div>}
-                                    </div>
-
-                                    {/* Open status */}
-                                    {s.status === 'sent' && s.type === 'email' && (
-                                      isOpened ? (
-                                        <button type="button" onClick={() => setOpensShown(o => ({ ...o, [s.id]: !o[s.id] }))} aria-expanded={shown} title="Show every time this was opened"
-                                          style={{ textAlign: 'right', flexShrink: 0, background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}>
-                                          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--k-15803d)' }}>Opened{Math.max(s.open_count ?? 0, times.length) > 1 ? ` ×${Math.max(s.open_count ?? 0, times.length)}` : ''} {shown ? '▴' : '▾'}</div>
-                                          {s.opened_at && <div style={{ fontSize: 11, color: '#86efac' }}>{new Date(s.last_open_at ?? s.opened_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>}
-                                        </button>
-                                      ) : isTracked ? (
-                                        <div style={{ fontSize: 12, color: '#d1d5db', flexShrink: 0 }}>Not opened</div>
-                                      ) : null
-                                    )}
-                                    {isFailed && <div style={{ fontSize: 12, fontWeight: 600, color: '#ef4444', flexShrink: 0 }}>Failed</div>}
-
-                                    {/* Sent date */}
-                                    <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0, textAlign: 'right', minWidth: 48 }}>
-                                      {new Date(s.sent_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                                    </div>
-                                  </div>
-                                  {shown && (
-                                    <div style={{ background: 'var(--k-f0fdf4)', borderRadius: '0 0 10px 10px', borderLeft: '3px solid #22c55e', padding: '4px 12px 10px 63px' }}>
-                                      <div style={{ fontSize: 11, color: 'var(--k-6b7280)', margin: '2px 0 6px' }}>{times.length > 1 ? `${times.length} opens` : 'Opened'} · Central time · newest first{(s.open_count ?? 0) > times.length ? ` · ${s.open_count} counted, ${times.length} have a logged time` : ''}</div>
-                                      {times.length === 0 ? <div style={{ fontSize: 12, color: 'var(--k-6b7280)' }}>No individual times were logged for this one.</div> : (
-                                        <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'grid', gap: 3 }}>
-                                          {times.map((t, i) => (
-                                            <li key={t + i} style={{ fontSize: 12.5, color: 'var(--k-166534)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                                              <span style={{ color: 'var(--k-9ca3af)', minWidth: 18 }}>{times.length - i}.</span>
-                                              <span style={{ fontWeight: 600 }}>{chicagoFormat(new Date(t), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</span>
-                                              <span>{chicagoFormat(new Date(t), { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
-                                              {i === times.length - 1 && <span style={{ color: 'var(--k-9ca3af)' }}>first open</span>}
-                                            </li>
-                                          ))}
-                                        </ol>
-                                      )}
-                                    </div>
-                                  )}
-                                  </div>
-                                );
-                              })}
-                            </div>
+                                return {
+                                  id: s.id,
+                                  name: client ? ([client.first_name, client.last_name].filter(Boolean).join(' ') || client.business_name || client.email || 'Unknown') : 'Unknown',
+                                  sub: client?.business_name && (client.first_name || client.last_name) ? client.business_name : null,
+                                  error: s.error_message, status: s.status, type: s.type, tracked: !!s.tracking_id,
+                                  openedAt: s.opened_at, lastOpenAt: s.last_open_at, openCount: s.open_count, sentAt: s.sent_at,
+                                  times: s.open_times ?? [],
+                                };
+                              })} />
                           </div>
                         );
                       })()}
@@ -12073,12 +11972,9 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                             <div style={{ fontSize: 11, color: 'var(--k-9ca3af)' }}>enrolled</div>
                           </div>
                           {/* Open-rate column */}
-                          <div style={{ width: 78, textAlign: 'right', flexShrink: 0 }} title={(plan.send_count ?? 0) > 0 ? `${plan.open_count ?? 0} of ${plan.send_count} emails opened` : 'No emails sent yet'}>
+                          <div style={{ width: 100, textAlign: 'right', flexShrink: 0 }} title={(plan.send_count ?? 0) > 0 ? `${plan.open_count ?? 0} of ${plan.send_count} emails opened` : 'No emails sent yet'}>
                             {(plan.send_count ?? 0) > 0 ? (
-                              <>
-                                <div style={{ fontSize: 15, fontWeight: 700, color: (plan.open_rate ?? 0) >= 40 ? 'var(--k-16a34a)' : (plan.open_rate ?? 0) >= 20 ? '#c9922c' : '#ef4444' }}>{plan.open_rate}%</div>
-                                <div style={{ fontSize: 11, color: 'var(--k-9ca3af)' }}>{plan.open_count}/{plan.send_count} opened</div>
-                              </>
+                              <OpenRate rate={plan.open_rate ?? 0} width={100} title={`${plan.open_count ?? 0} of ${plan.send_count} emails opened`} sub={`${plan.open_count ?? 0} of ${plan.send_count}`} />
                             ) : (
                               <>
                                 <div style={{ fontSize: 15, fontWeight: 600, color: '#d1d5db' }}>—</div>
@@ -12140,54 +12036,25 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         const emails = planSends.filter(x => x.status === 'sent' && x.type === 'email');
                         const opened = emails.filter(x => x.opened_at).length;
                         const failed = planSends.filter(x => x.status === 'failed').length;
-                        const card = (label: string, value: number, tint: string) => (
-                          <div style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 12, padding: '12px 10px', textAlign: 'center' }}>
-                            <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 4 }}>{label}</div>
-                            <div style={{ fontSize: 24, fontWeight: 700, color: tint }}>{value}</div>
-                          </div>
-                        );
+                        const tracked = emails.filter(x => x.tracking_id || x.opened_at).length;
                         return (
                           <div>
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: 10, marginBottom: 16 }}>
-                              {card('Sent', emails.length, '#111')}
-                              {card('Opened', opened, 'var(--k-15803d)')}
-                              {card('Not opened', emails.length - opened, '#6b7280')}
-                              {failed > 0 && card('Failed', failed, 'var(--k-dc2626)')}
-                            </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px 2px' }}>
-                              <span style={{ fontSize: 11, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', fontWeight: 600 }}>Order</span>
-                              {([['opens', 'Most opens'], ['latest', 'Latest open']] as [HistorySort, string][]).map(([v, l]) => (
-                                <button key={v} onClick={() => setPlanHistorySort(v)} aria-pressed={planHistorySort === v}
-                                  style={{ fontSize: 12, fontWeight: 700, padding: '5px 11px', borderRadius: 999, cursor: 'pointer', border: `1px solid ${planHistorySort === v ? '#c9922c' : 'var(--k-e5e7eb)'}`, background: planHistorySort === v ? '#c9922c' : 'var(--k-fff)', color: planHistorySort === v ? '#fff' : 'var(--k-374151)' }}>{l}</button>
-                              ))}
-                              <span style={{ fontSize: 11.5, color: 'var(--k-9ca3af)' }}>{planHistorySort === 'opens' ? 'Most-opened lead first, stepping down' : 'Most recent opener first, stepping back in time'} — then not opened{failed > 0 ? ', failed last' : ''}.</span>
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                              {[...planSends].sort(historyOrder<ActionPlanSendRow>(planHistorySort)).map(x => {
+                            {tracked > 0 && (
+                              <OpensSummary isMobile={isMobile} opened={opened} tracked={tracked} failed={failed}
+                                stats={[{ label: 'Sent', value: emails.length }, { label: 'Not opened', value: tracked - opened }]} />
+                            )}
+                            <WhoOpened key={activeActionPlan?.id} isMobile={isMobile} sort={planHistorySort} onSort={setPlanHistorySort}
+                              rows={[...planSends].sort(historyOrder<ActionPlanSendRow>(planHistorySort)).map(x => {
                                 const client = clients.find(c => c.id === x.client_id);
-                                const name = client ? ([client.first_name, client.last_name].filter(Boolean).join(' ') || client.business_name || client.email || 'Unknown') : 'Unknown';
-                                const sub = client?.business_name && (client.first_name || client.last_name) ? client.business_name : null;
-                                const isOpened = !!x.opened_at, isFailed = x.status === 'failed';
-                                return (
-                                  <div key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', background: isOpened ? 'var(--k-f0fdf4)' : isFailed ? 'var(--k-fff5f5)' : 'var(--k-fff)', borderRadius: 10, borderLeft: `3px solid ${isOpened ? '#16a34a' : isFailed ? '#ef4444' : 'var(--k-e5e7eb)'}` }}>
-                                    <div style={{ width: 36, height: 36, borderRadius: '50%', background: isOpened ? 'var(--k-dcfce7)' : 'var(--k-f3f4f6)', color: isOpened ? 'var(--k-16a34a)' : 'var(--k-6b7280)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, flexShrink: 0 }}>{(name[0] ?? '?').toUpperCase()}</div>
-                                    <div style={{ flex: 1, minWidth: 0 }}>
-                                      <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--k-111)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</div>
-                                      <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[sub, x.subject].filter(Boolean).join(' · ')}</div>
-                                      {isFailed && x.error_message && <div style={{ fontSize: 11, color: '#ef4444', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.error_message}</div>}
-                                    </div>
-                                    {x.status === 'sent' && x.type === 'email' && (isOpened ? (
-                                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                                        <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--k-15803d)' }}>Opened{x.open_count && x.open_count > 1 ? ` ×${x.open_count}` : ''}</div>
-                                        <div style={{ fontSize: 11, color: '#86efac' }}>{new Date(x.last_open_at ?? x.opened_at!).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</div>
-                                      </div>
-                                    ) : <div style={{ fontSize: 12, color: '#d1d5db', flexShrink: 0 }}>Not opened</div>)}
-                                    {isFailed && <div style={{ fontSize: 12, fontWeight: 600, color: '#ef4444', flexShrink: 0 }}>Failed</div>}
-                                    <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0, textAlign: 'right', minWidth: 48 }}>{new Date(x.sent_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</div>
-                                  </div>
-                                );
-                              })}
-                            </div>
+                                const company = client?.business_name && (client.first_name || client.last_name) ? client.business_name : null;
+                                return {
+                                  id: x.id,
+                                  name: client ? ([client.first_name, client.last_name].filter(Boolean).join(' ') || client.business_name || client.email || 'Unknown') : 'Unknown',
+                                  sub: [company, x.subject].filter(Boolean).join(' · ') || null,
+                                  error: x.error_message, status: x.status, type: x.type, tracked: x.tracking_id !== null,
+                                  openedAt: x.opened_at, lastOpenAt: x.last_open_at, openCount: x.open_count, sentAt: x.sent_at,
+                                };
+                              })} />
                           </div>
                         );
                       })()}

@@ -137,29 +137,6 @@ export function DeliveryLine({ bounced, rate, held }: { bounced?: number | null;
   );
 }
 
-/** Two cards for a campaign's figures: Bounced, and Held back (tap to see who). Each shows only when above zero. */
-export function DeliveryCards({ bounced, rate, held, onSeeHeld }: { bounced: number; rate: number | null; held: number; onSeeHeld: () => void }) {
-  const tone = bounceTone(rate);
-  return (
-    <>
-      {bounced > 0 && (
-        <div style={{ background: tone === 'bad' ? 'var(--k-fff5f5)' : 'var(--k-fff)', border: `1px solid ${tone === 'bad' ? 'var(--k-fecaca)' : 'var(--k-e5e7eb)'}`, borderRadius: 12, padding: '14px 12px', textAlign: 'center' }}>
-          <div style={{ fontSize: 11, color: tone === 'ok' ? 'var(--k-9ca3af)' : toneColor(rate), textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Bounced</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: tone === 'bad' ? 'var(--k-dc2626)' : 'var(--k-111)' }}>{bounced}</div>
-          <div style={{ fontSize: 11, color: 'var(--k-9ca3af)' }}>{rate ?? 0}% of sent</div>
-        </div>
-      )}
-      {held > 0 && (
-        <button onClick={onSeeHeld} title="See who was held back and why" style={{ background: 'var(--k-fffbf2)', border: '1px solid var(--c-warn-line)', borderRadius: 12, padding: '14px 12px', textAlign: 'center', cursor: 'pointer', font: 'inherit' }}>
-          <div style={{ fontSize: 11, color: 'var(--k-b45309)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>Held back</div>
-          <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--k-92400e)' }}>{held}</div>
-          <div style={{ fontSize: 11, color: 'var(--k-9ca3af)' }}>not mailed · see who</div>
-        </button>
-      )}
-    </>
-  );
-}
-
 export interface HeldPerson { clientId: string; name: string; email?: string | null; note?: string | null }
 
 /**
