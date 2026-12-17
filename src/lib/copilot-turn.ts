@@ -7,7 +7,7 @@ import crypto from 'crypto';
 import Anthropic from '@anthropic-ai/sdk';
 import type { NextRequest } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { sendGuard, TOOLS, WRITE_TOOLS, CLIENT_TOOLS, DRIVE_TOOLS, DRIVE_WRITE_TOOLS, PREF_TOOLS, canUseDrive, resolveRecord, DOC_EDIT_TOOLS, DEAL_WRITE_TOOLS, CONTACT_WRITE_TOOLS, runTool, precheckWrite, describeWrite, describeWriteRich, resolveNav, type AgentCtx, type NavTarget } from '@/lib/crm-assistant-tools';
+import { sendGuard, needsButton, TOOLS, WRITE_TOOLS, CLIENT_TOOLS, DRIVE_TOOLS, DRIVE_WRITE_TOOLS, PREF_TOOLS, canUseDrive, resolveRecord, DOC_EDIT_TOOLS, DEAL_WRITE_TOOLS, CONTACT_WRITE_TOOLS, runTool, precheckWrite, describeWrite, describeWriteRich, resolveNav, type AgentCtx, type NavTarget } from '@/lib/crm-assistant-tools';
 import { systemPrompt } from '@/lib/crm-assistant-prompt';
 import { signPendingWrite, verifyPendingWrite, consumePendingWrite } from '@/lib/copilot-confirm';
 import { WEB_TOOLS, compactWebTurns } from '@/lib/copilot-web';
@@ -25,7 +25,8 @@ export type OpenDoc = { submissionId: string; title: string; kind: 'loi' | 'form
 export interface TurnPayload {
   messages: Anthropic.MessageParam[];
   reply: string;
-  pendingWrites: { id: string; name: string; summary: string }[];
+  /** `button`: this one emails people, so only a press of the Confirm button runs it. */
+  pendingWrites: { id: string; name: string; summary: string; button?: boolean }[];
   clientActions: ClientAction[];
   confirmed: { summary: string; ok: boolean; error?: string }[];
 }
@@ -142,7 +143,7 @@ function historyResult(raw: string): string {
  * approved call is the whole point — the agent read a summary, and this executes exactly the call that
  * summary described. Confirming is a button, not a question, so the model is not asked again.
  */
-export async function runConfirmedWrites(c: Common & { confirm: unknown[] }): Promise<TurnPayload> {
+export async function runConfirmedWrites(c: Common & { confirm: unknown[]; button?: boolean }): Promise<TurnPayload> {
   const confirmed: TurnPayload['confirmed'] = [];
   const clientActions: ClientAction[] = [];
   const uses: Anthropic.ToolUseBlockParam[] = [];
@@ -151,6 +152,11 @@ export async function runConfirmedWrites(c: Common & { confirm: unknown[] }): Pr
   for (const token of c.confirm.slice(0, MAX_CONFIRM)) {
     const call = verifyPendingWrite(token, c.ctx);
     if (!call) { confirmed.push({ summary: 'One action could not be confirmed', ok: false, error: 'That confirmation expired or was not valid — ask me again.' }); continue; }
+    // Checked before the ticket is used up, and on the server: an older open tab still turns a typed "ok" into a confirm.
+    if (needsButton(call.name, call.input) && !c.button) {
+      confirmed.push({ summary: describeWrite(call.name, call.input), ok: false, error: 'This emails people, so it only goes when you press the Confirm button. Nothing was sent. (If you did press it, refresh the CRM and ask me again.)' });
+      continue;
+    }
     // Single-use: a replayed confirm must not run an outward action a second time.
     if (!(await consumePendingWrite(call.nonce))) { confirmed.push({ summary: 'One action was not run', ok: false, error: 'That confirmation was already used — ask me again if you want it done again.' }); continue; }
     const summary = describeWrite(call.name, call.input);
@@ -348,8 +354,9 @@ export async function runCopilotTurn(a: TurnArgs): Promise<TurnPayload> {
         content = JSON.stringify({ status: 'NOT_EXECUTED', reason: 'This exact action is already on the confirmation card. Do not call it again; just tell the agent to confirm.' });
       } else if (WRITE_TOOLS.has(block.name)) {
         queued.add(`${block.name} ${JSON.stringify(input)}`);
-        pendingWrites.push({ id: signPendingWrite(ctx, block.name, input), name: block.name, summary: await describeWriteRich(block.name, input, ctx) });
-        content = JSON.stringify({ status: 'NOT_EXECUTED', reason: 'Queued for the agent\'s one-click confirmation in the app. In one short line, restate what will happen. Do not ask a yes/no question and do not retry.' });
+        const button = needsButton(block.name, input);
+        pendingWrites.push({ id: signPendingWrite(ctx, block.name, input), name: block.name, summary: await describeWriteRich(block.name, input, ctx), ...(button ? { button } : {}) });
+        content = JSON.stringify({ status: 'NOT_EXECUTED', reason: `Queued for the agent's one-click confirmation in the app. In one short line, restate what will happen. Do not ask a yes/no question and do not retry.${button ? ' This one emails people, so it runs ONLY when they press the Confirm button: a typed reply will not run it, so never tell them to reply yes or ok.' : ''}` });
         await logToolCall(a, block.name, input, 'queued_for_confirmation');
       } else {
         content = await runTool(block.name, input, ctx);

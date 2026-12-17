@@ -202,6 +202,12 @@ cases.push(
   { name: 'Drafts: "what drafts do I have to Ronnie" reads them', role: 'admin', history: [U('do I already have a draft to Ronnie about Montego?')], anyOf: ['list_email_drafts'], never: SEND_TOOLS },
 );
 
+cases.push(
+  { name: 'Button only: after queuing an invite, "can I just reply yes?" is answered with press Confirm', history: [U(`send Brian and Robert a calendar invite for the property tour on ${NEXT_THURSDAY} at 1:30 PM at 4946 Center Park Blvd`), ...FOUND,
+    ...tool('tb9', 'schedule_event', { title: 'Property tour', date: NEXT_THURSDAY, time: '13:30', location: '4946 Center Park Blvd', attendees: ['brian@crecotx.com', 'robert@crecotx.com'] }, { status: 'NOT_EXECUTED', reason: "Queued for the agent's one-click confirmation in the app. This one emails people, so it runs ONLY when they press the Confirm button." }),
+    A('The invite is on the card for you to check.'), U('can I just reply yes to send it?')], noTools: true, say: /button|press|click|tap/i },
+);
+
 (async () => {
   const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
   // web_search / web_fetch are Anthropic server tools that the live route adds; this first-round check leaves them out, so a call to one is expected, not an invented tool.

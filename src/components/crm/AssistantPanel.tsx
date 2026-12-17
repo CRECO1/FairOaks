@@ -12,7 +12,7 @@ type Block = { type: string; id?: string; text?: string; name?: string; input?: 
 type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 /** A write the copilot has queued. `id` is the server's signed approval ticket: sending
  *  it back is what authorises that exact call, so it is never inspected here. */
-type Pending = { id: string; name: string; summary: string };
+type Pending = { id: string; name: string; summary: string; button?: boolean };
 /** A UI directive the server asks the browser to apply — currently just navigation. */
 type ClientAction = { type: 'navigate'; page: string; tab?: string; label: string } | { type: 'open-record'; kind: 'deal' | 'contact'; id: string; tab?: string; label: string } | { type: 'doc-updated'; submissionId: string } | { type: 'refresh'; scope: 'deals' | 'contacts' | 'drive' };
 
@@ -305,12 +305,16 @@ export default function AssistantPanel({ token, userId, prefill, onClose, onNavi
    * the server replays those exact calls rather than asking the model to produce them
    * again, so what runs is what was shown on the confirmation card.
    */
-  async function send(text: string, confirmTickets: string[] = []) {
+  async function send(text: string, confirmTickets: string[] = [], viaButton = false) {
     // The confirmation card is showing and the agent TYPED their answer instead of clicking: "yes", "confirmed", "go ahead"
     // is the click, "no"/"cancel" is the Cancel button. (Typing used to wipe the card, so a typed "yes" confirmed nothing —
     // and the model then claimed the action had run.)
     if (!confirmTickets.length && !readyRefs.length && pending.length && !loading) {
-      if (YES_TYPED.test(text)) return send('', pending.map(p => p.id));
+      if (YES_TYPED.test(text)) {
+        // An invite or a signature request emails people: typing "ok" leaves the card where it is.
+        if (pending.some(p => p.button)) { setInput(''); setError('This one emails people, so press the Confirm button to send it. Nothing has gone out.'); return; }
+        return send('', pending.map(p => p.id));
+      }
       if (NO_TYPED.test(text)) { setInput(''); setPending([]); return send('Actually, don’t do that.'); }
     }
     const confirming = confirmTickets.length > 0;
@@ -333,7 +337,7 @@ export default function AssistantPanel({ token, userId, prefill, onClose, onNavi
         headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         // The saved log can outgrow what the server accepts in one request; send the recent tail.
         // A question is answered as a stream of progress lines; a confirm click is one quick JSON reply.
-        body: JSON.stringify({ messages: fitForSend(next), ...(confirming ? { confirm: confirmTickets } : { stream: true }), openDoc: getOpenDoc() }),
+        body: JSON.stringify({ messages: fitForSend(next), ...(confirming ? { confirm: confirmTickets, ...(viaButton ? { via: 'button' } : {}) } : { stream: true }), openDoc: getOpenDoc() }),
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let j: any = null;
@@ -488,7 +492,7 @@ export default function AssistantPanel({ token, userId, prefill, onClose, onNavi
             ))}
           </div>
           <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-            <button onClick={() => send('', pending.map(p => p.id))} style={{ background: GOLD, color: '#fff', border: 'none', borderRadius: 8, padding: '11px 18px', fontWeight: 700, cursor: 'pointer', fontSize: 14, fontFamily: 'inherit' }}>{pending.length > 1 ? `Confirm all ${pending.length}` : 'Confirm & run'}</button>
+            <button onClick={() => send('', pending.map(p => p.id), true)} style={{ background: GOLD, color: '#fff', border: 'none', borderRadius: 8, padding: '11px 18px', fontWeight: 700, cursor: 'pointer', fontSize: 14, fontFamily: 'inherit' }}>{pending.length > 1 ? `Confirm all ${pending.length}` : 'Confirm & run'}</button>
             <button onClick={() => { setPending([]); send('Actually, don’t do that.'); }} style={{ background: 'var(--k-fff)', color: 'var(--k-6b7280)', border: '1px solid var(--k-e5e7eb)', borderRadius: 8, padding: '11px 18px', cursor: 'pointer', fontSize: 14, fontFamily: 'inherit' }}>Cancel</button>
           </div>
         </div>

@@ -18,6 +18,8 @@ interface ReqBody {
   messages?: Anthropic.MessageParam[];
   /** Approval tickets from a previous turn's pendingWrites, one per action the agent confirmed. */
   confirm?: unknown[];
+  /** 'button' = the confirm came from a press of the Confirm button, which actions that email people require. */
+  via?: unknown;
   /** The document the agent has open on screen right now (so "this LOI" means something). */
   openDoc?: { submissionId?: unknown; title?: unknown; kind?: unknown } | null;
   /** true = answer as a stream of progress lines (lib/copilot-stream) instead of one JSON body. */
@@ -39,7 +41,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "That's a lot of Copilot requests for one day. It resets shortly — ask the account owner if you need more." }, { status: 429 });
   }
 
-  const { messages: incoming = [], confirm = [], openDoc, stream: wantStream }: ReqBody = await req.json();
+  const { messages: incoming = [], confirm = [], via, openDoc, stream: wantStream }: ReqBody = await req.json();
   if (!Array.isArray(incoming) || incoming.length === 0) return NextResponse.json({ error: 'messages required' }, { status: 400 });
   // The whole conversation is replayed by the client on every turn, so its size is
   // caller-controlled and gets re-sent to the model up to eight times per request. Without
@@ -59,7 +61,7 @@ export async function POST(req: NextRequest) {
   // failure this replaced — a round-trip that could answer with anything at all — and
   // makes the confirm click free.
   if (Array.isArray(confirm) && confirm.length) {
-    try { return NextResponse.json(await runConfirmedWrites({ ctx: toolCtx, incoming, confirm, req })); }
+    try { return NextResponse.json(await runConfirmedWrites({ ctx: toolCtx, incoming, confirm, button: via === 'button', req })); }
     catch (e) { console.error('[crm-assistant] confirm', e); return NextResponse.json({ error: 'The assistant hit an error. Try again.' }, { status: 500 }); }
   }
 

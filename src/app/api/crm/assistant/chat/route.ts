@@ -56,9 +56,9 @@ export async function PUT(req: NextRequest) {
   if (!messages.length) { await db.from(TABLE).delete().eq('user_id', ctx.userId); return NextResponse.json({ ok: true, updatedAt: null }); }
   // Only a plausible approval list is stored, and only its text — the ticket itself is what authorises it.
   const pending = Array.isArray(body.pending)
-    ? (body.pending as { id?: unknown; name?: unknown; summary?: unknown }[]).slice(0, 5)
+    ? (body.pending as { id?: unknown; name?: unknown; summary?: unknown; button?: unknown }[]).slice(0, 5)
         .filter(p => p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.summary === 'string')
-        .map(p => ({ id: p.id, name: p.name, summary: String(p.summary).slice(0, 2000) }))
+        .map(p => ({ id: p.id, name: p.name, summary: String(p.summary).slice(0, 2000), ...(p.button === true ? { button: true } : {}) }))
     : [];
   const pendingAt = pending.length && Number(body.pendingAt) ? new Date(Number(body.pendingAt)).toISOString() : null;
   const updatedAt = new Date().toISOString();

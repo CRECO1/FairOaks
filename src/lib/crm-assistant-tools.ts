@@ -918,6 +918,15 @@ const driveParts = (p: unknown) => String(p ?? '').split('/').map(x => x.trim().
  * ("do it", "yes", "ok", "go ahead") can't queue send_for_signature. (The confirm card is still the final checkpoint.) Returns the
  * error to hand back to the model, or null when it's fine.
  */
+/**
+ * Actions that email other people: a signature request, and a calendar event with guests. These run only from a press of the
+ * Confirm button (Zack, 2026-12-17) — never from a typed "ok" or "looks good".
+ */
+export function needsButton(toolName: string, input: Record<string, any>): boolean {
+  if (toolName === 'send_for_signature') return true;
+  return toolName === 'schedule_event' && Array.isArray(input?.attendees) && input.attendees.length > 0;
+}
+
 export function sendGuard(toolName: string, lastUserText: string): string | null {
   if (toolName !== 'send_for_signature') return null;
   const t = lastUserText.trim();
