@@ -2,7 +2,7 @@
 
 import React from 'react';
 import type { ThreadSummary } from '@/lib/gmail-live';
-import type { SentGroup, SentPerson } from '@/lib/sent-groups';
+import { sentRowAt, type SentGroup, type SentPerson } from '@/lib/sent-groups';
 import { OpenBadge } from './OpenMeter';
 import { when, whenShort, whenLong, initials, colorFor } from './mail-format';
 
@@ -79,7 +79,7 @@ export function SentGroupCard(p: {
               <span style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}>To: </span>{names}
               {n > 1 && <span title={chain} style={{ fontWeight: 500, color: 'var(--k-9ca3af)' }}> {n}</span>}
             </span>
-            <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(g.sends[0].at)}>{when(g.sends[0].at)}</span>
+            <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', flexShrink: 0 }} title={whenLong(sentRowAt(g.lead, g))}>{when(sentRowAt(g.lead, g))}</span>
           </div>
           <div style={{ fontSize: 13.5, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600, color: 'var(--k-374151)' }}>{g.subject}</div>
           {(who.repliers.length > 0 || p.preview) && (

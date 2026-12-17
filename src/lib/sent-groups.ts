@@ -25,6 +25,14 @@ export const SAME_SEND_MS = 60_000; // copies of one send go out a second or two
 export const REPEAT_SEND_MS = 30 * 60_000;
 export const CHAIN_MS = 60 * 86_400_000;
 
+/** When a Sent row last went out: the date it shows, sorts by and sits under. A chain counts its newest send, or a newer follow-up inside one of its threads. */
+export const sentRowAt = <T extends SentLike>(t: T, g: SentGroup<T> | undefined) => (g ? Math.max(g.sends[0].at, ...g.all.map(x => x.date)) : t.date);
+
+/** Sent rows, newest send first. Gmail lists conversations by their last message, their replies included, which is not that order. */
+export function orderSentRows<T extends SentLike>(list: T[], groups: Map<string, SentGroup<T>>): T[] {
+  return [...list].sort((a, b) => sentRowAt(b, groups.get(b.id)) - sentRowAt(a, groups.get(a.id)));
+}
+
 export const normSubject = (s: string) => s.replace(/^\s*((re|fwd?):\s*)+/i, '').trim().toLowerCase();
 const exactSubject = (s: string) => s.trim().toLowerCase();
 const usable = (s: string) => { const n = normSubject(s); return n !== '' && n !== '(no subject)'; };

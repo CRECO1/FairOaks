@@ -9,7 +9,7 @@ import { confirmDialog } from '@/lib/confirm-dialog';
 import { parseIcs, describeWhen } from '@/lib/ics';
 import { MessageFrame } from './MessageFrame';
 import { CT, dayKey, when, whenLong, parseAddr, initials, colorFor } from './mail-format';
-import { groupSends, type SentGroup } from '@/lib/sent-groups';
+import { groupSends, orderSentRows, sentRowAt, type SentGroup } from '@/lib/sent-groups';
 import { OpenBadge, OpensBox, type OpenPerson } from './OpenMeter';
 import { SentGroupCard, SentOverview, type Track, type OverviewItem } from './SentPanels';
 import { mergeChain } from '@/lib/sent-chain';
@@ -479,9 +479,10 @@ export default function GmailMailbox(p: Props) {
     if (p.box === 'sent') {
       if (noReply) list = list.filter(t => unitNoReply(unitOf(t)));
       if (trackF !== 'all') list = list.filter(t => { const u = unitOf(t); return trackF === 'opened' ? unitOpened(u) : !unitOpened(u) && unitTracked(u); });
+      list = orderSentRows(list, sentGroup); // sorted here, not on the server, so rows from "Load older mail" fall into place too
     } else if (noReply) list = list.filter(t => t.lastMine && ageDays(t.date) >= 3);
     return list;
-  }, [baseList, p.box, noReply, trackF, unitOf, unitOpened, unitTracked]);
+  }, [baseList, p.box, noReply, trackF, sentGroup, unitOf, unitOpened, unitTracked]);
 
   // One entry per row on Sent (a group counts once): the numbers on the filter chips and the overview.
   const sentUnits = useMemo(() => {
@@ -500,7 +501,7 @@ export default function GmailMailbox(p: Props) {
   const dayHeaders = useMemo(() => {
     const m = new Map<string, boolean>();
     let prev = '';
-    for (const t of visible) { const g = sentGroup.get(t.id); if (g && g.lead.id !== t.id) continue; const l = groupLabel(g ? g.sends[0].at : t.shownAt ?? t.date); m.set(t.id, l !== prev); prev = l; }
+    for (const t of visible) { const g = sentGroup.get(t.id); if (g && g.lead.id !== t.id) continue; const l = groupLabel(g ? sentRowAt(t, g) : t.shownAt ?? t.date); m.set(t.id, l !== prev); prev = l; }
     return m;
   }, [visible, sentGroup]);
 
@@ -862,7 +863,7 @@ export default function GmailMailbox(p: Props) {
             ) : null;
             const gi = sentGroup.get(t.id);
             if (gi && gi.lead.id !== t.id) return null;   // another copy of an email already drawn as one group row
-            const label = groupLabel(gi ? gi.sends[0].at : t.shownAt ?? t.date);
+            const label = groupLabel(gi ? sentRowAt(t, gi) : t.shownAt ?? t.date);
             const showHeader = dayHeaders.get(t.id) === true;
             const firstRow = dayHeaders.keys().next().value === t.id;
             const dayHdr = showHeader ? <div style={p.isMobile ? { padding: '14px 6px 8px', fontSize: 12, fontWeight: 700, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--k-9ca3af)' } : { padding: '7px 14px', fontSize: 11, fontWeight: 700, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--k-9ca3af)', background: 'var(--k-fafafa)', borderTop: i ? '1px solid var(--k-f0f0f0)' : 'none', borderBottom: '1px solid var(--k-f0f0f0)' }}>{label}</div> : null;
