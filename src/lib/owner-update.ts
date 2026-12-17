@@ -10,7 +10,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 /**
  * The owner's weekly update for one property, as an email DRAFT body (counts only, never names): how many people asked, how many got a follow-up, how many
  * businesses we reached out to, deals. The recipient is the property's landlord / owner contact(s). Returns null when there is nothing to say. Nothing is
- * ever sent from here: callers save it to the agent's Drafts for review. `ctx` is the agent the draft belongs to (their access rules and signature apply).
+ * ever sent from here: callers save it to the agent's Drafts for review. `ctx` is the agent the draft belongs to (their access rules apply). No signature in the body: the email window and the send path add the sender's own.
  */
 export async function buildOwnerUpdate(db: SupabaseClient, ctx: CrmContext, listingId: string): Promise<OwnerUpdate | null> {
   const { data: l } = await db.from('crm_listings').select('id, name, address').eq('id', listingId).maybeSingle();
@@ -34,13 +34,12 @@ export async function buildOwnerUpdate(db: SupabaseClient, ctx: CrmContext, list
   if (interest.targeted) li.push(`We have reached out directly to ${interest.targeted} ${interest.targeted === 1 ? 'business' : 'businesses'} that look like a fit.`);
   if (interest.deals) li.push(`${interest.deals} ${interest.deals === 1 ? 'deal is' : 'deals are'} in progress.`);
 
-  const { data: prof } = await db.from('crm_profiles').select('email_signature, email').eq('id', ctx.userId).maybeSingle();
-  const sig = String((prof as { email_signature?: string | null } | null)?.email_signature ?? '');
+  const { data: prof } = await db.from('crm_profiles').select('email').eq('id', ctx.userId).maybeSingle();
   const agentEmail = String((prof as { email?: string | null } | null)?.email ?? '').trim().toLowerCase();
   // No landlord email on file: address the draft to the agent so it is never empty, with a note to forward it.
   const selfAddressed = emails.length === 0 && !!agentEmail;
   const forwardNote = selfAddressed ? `<p style="background:#fff7e6;border:1px solid #f0d9a8;padding:8px 10px;border-radius:6px"><b>For you to forward:</b> no landlord or owner email is linked to ${esc(property)} yet, so this draft is addressed to you. Link the owner on the property&apos;s Contacts tab and next week&apos;s draft will be addressed to them. Delete this box before forwarding.</p>` : '';
-  const bodyHtml = `${forwardNote}<p>Hi ${esc(first || 'there')},</p><p>A quick update on ${esc(property)}:</p><ul>${li.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p>I'll keep following up with each of them and send the full leasing report when you want it. Happy to talk it through any time.</p>${sig ? `<br>${sig}` : ''}`;
+  const bodyHtml = `${forwardNote}<p>Hi ${esc(first || 'there')},</p><p>A quick update on ${esc(property)}:</p><ul>${li.map(x => `<li>${esc(x)}</li>`).join('')}</ul><p>I'll keep following up with each of them and send the full leasing report when you want it. Happy to talk it through any time.</p>`;
   return { listingId, property, to: selfAddressed ? agentEmail : emails.join(', '), recipients: emails.length, selfAddressed, subject: `${selfAddressed ? 'FORWARD: ' : ''}Weekly update: ${property}`, bodyHtml, interest };
 }
 

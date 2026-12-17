@@ -66,13 +66,13 @@ export async function buildReoffer(db: SupabaseClient, ctx: CrmContext, listingI
   return { listing: { id: l.id as string, label: labelOf(l), status: String(l.status ?? ''), flyer_type: (l.flyer_type as string | null) ?? null, type: (l.type as string | null) ?? null }, askers, alternatives };
 }
 
-/** The draft email body for one asker: what happened, a short list of our listings that may fit (only facts we hold), and the agent's own signature. */
-export function reofferBody(first: string, r: Reoffer, signature: string): string {
+/** The draft email body for one asker: what happened, a short list of our listings that may fit (only facts we hold). No signature in the body: the email window and the send path add the sender's own. */
+export function reofferBody(first: string, r: Reoffer): string {
   const line = STATUS_LINE[r.listing.status] ?? 'is no longer available';
   const alts = r.alternatives.map(a => `<li><b>${esc(a.label)}</b>${[a.type, a.sq_ft ? `${a.sq_ft.toLocaleString('en-US')} SF` : null, a.city, a.price].filter(Boolean).map(x => ` · ${esc(String(x))}`).join('')}</li>`).join('');
   return `<p>Hi ${esc(first || 'there')},</p><p>Thanks again for asking about ${esc(r.listing.label)}. I wanted to let you know it ${esc(line)}.</p>`
     + (alts ? `<p>A few of our current listings that may fit what you were looking for:</p><ul>${alts}</ul><p>You can see everything we have at <a href="https://www.crecotx.com/listings">crecotx.com/listings</a>.</p>` : `<p>You can see what we currently have at <a href="https://www.crecotx.com/listings">crecotx.com/listings</a>.</p>`)
-    + `<p>If you tell me the size, budget and timing you are working with, I will keep an eye out and send you the right space as soon as it comes up.</p>${signature ? `<br>${signature}` : ''}`;
+    + `<p>If you tell me the size, budget and timing you are working with, I will keep an eye out and send you the right space as soon as it comes up.</p>`;
 }
 
 /**
@@ -80,15 +80,13 @@ export function reofferBody(first: string, r: Reoffer, signature: string): strin
  * already has a re-offer draft for it is skipped, so a second tap never overwrites an edited draft.
  */
 export async function saveReofferDrafts(db: SupabaseClient, ctx: CrmContext, r: Reoffer, contactIds: string[] | null): Promise<{ made: number; skipped: { name: string; why: string }[] }> {
-  const { data: prof } = await db.from('crm_profiles').select('email_signature').eq('id', ctx.userId).maybeSingle();
-  const sig = String((prof as { email_signature?: string | null } | null)?.email_signature ?? '');
   const pick = contactIds ? new Set(contactIds) : null;
   const out = { made: 0, skipped: [] as { name: string; why: string }[] };
   for (const a of r.askers) {
     if (pick && !pick.has(a.contact_id)) continue;
     if (a.skip || !a.email) { out.skipped.push({ name: a.name, why: a.skip ?? 'no email on file' }); continue; }
     if (a.drafted) { out.skipped.push({ name: a.name, why: 'already has a draft' }); continue; }
-    const how = await saveSystemDraft(db, { userId: ctx.userId, key: `reoffer:${a.contact_id}:${r.listing.id}`, subject: `Update on ${r.listing.label}`, to: a.email, bodyHtml: reofferBody(a.first, r, sig), label: `Re-offer: ${a.name}`, by: 'reoffer' }).catch(() => null);
+    const how = await saveSystemDraft(db, { userId: ctx.userId, key: `reoffer:${a.contact_id}:${r.listing.id}`, subject: `Update on ${r.listing.label}`, to: a.email, bodyHtml: reofferBody(a.first, r), label: `Re-offer: ${a.name}`, by: 'reoffer' }).catch(() => null);
     if (!how) out.skipped.push({ name: a.name, why: 'could not save' });
     else if (how === 'kept') out.skipped.push({ name: a.name, why: 'already has a draft' });
     else out.made++;

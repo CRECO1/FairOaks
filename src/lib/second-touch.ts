@@ -31,9 +31,6 @@ export async function prepareSecondTouchDrafts(db: SupabaseClient, opts: { unit:
   const lids = [...new Set(cands.flatMap(c => (c.targeted_listing_ids as string[]) ?? []))];
   const { data: lst } = await db.from('crm_listings').select('id, name, address, listing_agent_id, assigned_agent_ids').in('id', lids);
   const lmap = new Map((lst ?? []).map(l => [l.id as string, l]));
-  const agentIds = [...new Set((lst ?? []).map(l => l.listing_agent_id as string | null).filter((x): x is string => !!x))];
-  const { data: profs } = agentIds.length ? await db.from('crm_profiles').select('id, email_signature').in('id', agentIds) : { data: [] };
-  const sig = new Map((profs ?? []).map(p => [p.id as string, String(p.email_signature ?? '')]));
 
   // Anyone who has written back since being marked is not "no reply": the daily replies job moves them to "asked" instead.
   const replied = new Set<string>();
@@ -58,7 +55,7 @@ export async function prepareSecondTouchDrafts(db: SupabaseClient, opts: { unit:
     const first = String(c.first_name ?? '').trim();
     const trade = industryFromNote(c.notes as string | null);
     const name = (c.business_name as string) || `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || 'Contact';
-    const body = `<p>Hi ${esc(first || 'there')},</p><p>I reached out a few weeks ago about ${esc(label)}${trade ? ` and thought it could suit a ${esc(trade.toLowerCase())} business like yours` : ''}. I wanted to follow up in case the timing is better now.</p><p>Is space like this still on your radar? I'm happy to send details or set up a time to walk it.</p>${sig.get(agent) ? `<br>${sig.get(agent)}` : ''}`;
+    const body = `<p>Hi ${esc(first || 'there')},</p><p>I reached out a few weeks ago about ${esc(label)}${trade ? ` and thought it could suit a ${esc(trade.toLowerCase())} business like yours` : ''}. I wanted to follow up in case the timing is better now.</p><p>Is space like this still on your radar? I'm happy to send details or set up a time to walk it.</p>`;
     // A draft under this name that a person has opened or changed is never replaced (lib/system-drafts.ts). It still counts as "prepared", so it is not tried again.
     const how = await saveSystemDraft(db, { userId: agent, key: `secondtouch:${c.id}:${lid}`, subject: `Following up on ${label}`, to: String(c.email), bodyHtml: body, label: `Second touch: ${name}`, by: 'secondtouch' }).catch(() => null);
     if (!how) { out.skipped++; continue; }
