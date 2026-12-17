@@ -18,11 +18,20 @@ const I = {
   link: ico(<path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-.8.8M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l.8-.8" />),
   clear: ico(<><path d="M3 3.5h8M7 3.5l-2 9M5 12.5h4" /><path d="M10.5 9.5l3 3M13.5 9.5l-3 3" /></>),
   tpl: ico(<><path d="M4 1.8h5.2L12.5 5v9.2H4z" /><path d="M9 1.8V5.2h3.5M6 8.5h4M6 11h4" /></>),
+  alignLeft: ico(<path d="M2 3.5h12M2 6.5h7M2 9.5h12M2 12.5h7" />),
+  alignCenter: ico(<path d="M2 3.5h12M4.5 6.5h7M2 9.5h12M4.5 12.5h7" />),
+  alignRight: ico(<path d="M2 3.5h12M7 6.5h7M2 9.5h12M7 12.5h7" />),
+  indent: ico(<path d="M2 3h12M8 6.5h6M8 9.5h6M2 13h12M2.5 6l2.5 2-2.5 2" />),
+  outdent: ico(<path d="M2 3h12M8 6.5h6M8 9.5h6M2 13h12M5 6L2.5 8 5 10" />),
   folder: ico(<path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.5 1.7H13c.7 0 1.2.5 1.2 1.2v6c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z" />),
   clip: ico(<path d="M13 7.7L8 12.7a3.2 3.2 0 0 1-4.5-4.5l5.3-5.3a2.1 2.1 0 0 1 3 3L6.6 11.2a1 1 0 0 1-1.5-1.5l4.7-4.7" />),
 };
 
 const EMOJI = ['😀','😃','😄','😁','😊','🙂','😉','😍','🥰','😎','🤝','👍','👏','🙌','🙏','💪','🎉','✅','⭐','🔥','💯','❤️','😂','🤣','😅','🤔','😬','😢','🙈','👋','👌','✌️','👀','📅','📞','📧','📎','📍','🏢','🏠','🏬','🏗️','🔑','💼','💰','📈','📊','📝','🕐','⏰','🚀','☀️','🌟','☕','🍀','✨','❗','❓','➡️','👉','🙂‍↕️'];
+
+const FONTS = ['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana', 'Trebuchet MS'];
+const SIZES = [['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '36']];
+const selectStyle: React.CSSProperties = { height: 28, minHeight: 0, border: 'none', borderRadius: 6, background: 'transparent', color: 'var(--k-374151)', fontSize: 13, padding: '0 2px', cursor: 'pointer', fontFamily: "'DM Sans',sans-serif", flexShrink: 0, textOverflow: 'ellipsis' };
 
 const insideBody = (body: HTMLElement | null, n: Node | null) => !!(body && n && body.contains(n));
 const elOf = (n: Node | null) => (n && n.nodeType === 1 ? (n as Element) : n?.parentElement) ?? null;
@@ -62,6 +71,7 @@ export default function EmailToolbar(p: {
   const [link, setLink] = useState<{ url: string; editing: boolean; hasSel: boolean } | null>(null);
   const [linkErr, setLinkErr] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [alignOpen, setAlignOpen] = useState(false);
   const insertEmoji = (e: string) => { p.bodyRef.current?.focus(); document.execCommand('insertText', false, e); p.onChange?.(); setEmojiOpen(false); };
   const linkInput = useRef<HTMLInputElement>(null);
 
@@ -131,11 +141,11 @@ export default function EmailToolbar(p: {
 
   const btn = (active = false, extra?: React.CSSProperties): React.CSSProperties => ({
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, flexShrink: 0,
-    minWidth: p.isMobile ? 40 : 32, height: p.isMobile ? 40 : 32, padding: '0 6px', border: 'none', borderRadius: 6, cursor: 'pointer',
+    minWidth: p.isMobile ? 40 : 28, minHeight: 0, height: p.isMobile ? 40 : 28, padding: p.isMobile ? '0 6px' : '0 4px', border: 'none', borderRadius: 6, cursor: 'pointer',
     background: active ? 'var(--k-fdf6e8, #fdf6e8)' : 'none', color: active ? '#a06a12' : 'var(--k-374151)',
     fontSize: 14, fontFamily: "'DM Sans',sans-serif", ...extra,
   });
-  const sep = <span aria-hidden style={{ width: 1, height: 18, background: 'var(--k-e5e7eb)', margin: '0 4px', flexShrink: 0 }} />;
+  const sep = <span aria-hidden style={{ width: 1, height: 16, background: 'var(--k-e5e7eb)', margin: p.isMobile ? '0 4px' : '0 3px', flexShrink: 0 }} />;
   // mousedown (not click) + preventDefault keeps the text selection while a formatting button is pressed.
   const fmt = (label: string, tip: string, active: boolean, fn: () => void, content: React.ReactNode, extra?: React.CSSProperties) => (
     <button type="button" onMouseDown={e => { e.preventDefault(); fn(); }} aria-label={label} aria-pressed={active} title={tip} style={btn(active, extra)}>{content}</button>
@@ -147,7 +157,7 @@ export default function EmailToolbar(p: {
     <>
       <button type="button" onClick={p.onToggleMore} aria-label="Formatting options" aria-pressed={p.showMore} title={`Formatting options (${smod}F)`} style={ib(p.showMore, { fontSize: 15, fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: 3 })}>A<span style={{ fontSize: 11, textDecoration: 'none', marginLeft: 1 }}>a</span></button>
       {p.onAttach && <button type="button" onClick={p.onAttach} aria-label="Attach files" title={`Attach files from your computer (${smod}A)`} style={ib(false, { position: 'relative' })}>{ico(I.clip.props.children, 18)}{(p.attachCount ?? 0) > 0 && <span style={{ position: 'absolute', top: 1, right: 0, background: '#c9922c', color: '#fff', borderRadius: 8, fontSize: 10, fontWeight: 700, minWidth: 15, height: 15, lineHeight: '15px', textAlign: 'center', padding: '0 3px' }}>{p.attachCount}</span>}</button>}
-      <button type="button" onMouseDown={e => { e.preventDefault(); openLink(); }} aria-label="Add link" title={`Add or edit link (${mod}K)`} style={ib(on.link || !!link)}>{ico(I.link.props.children, 18)}</button>
+      {!p.showMore && <button type="button" onMouseDown={e => { e.preventDefault(); openLink(); }} aria-label="Add link" title={`Add or edit link (${mod}K)`} style={ib(on.link || !!link)}>{ico(I.link.props.children, 18)}</button>}
       {p.onDealDocs && <button type="button" onClick={p.onDealDocs} aria-label="Attach from the deal" title="Attach a document from this deal — nothing to download (no shortcut)" style={ib()}>{ico(I.folder.props.children, 18)}</button>}
       <button type="button" onClick={p.onToggleTpl} aria-label="Templates" aria-expanded={p.showTpl} title="Templates" style={ib(p.showTpl)}>{ico(I.tpl.props.children, 18)}</button>
       <span style={{ position: 'relative', display: 'inline-flex' }}>
@@ -167,19 +177,48 @@ export default function EmailToolbar(p: {
     <>
       {bottomActions}
       {(!bottom || p.showMore) && <div role="toolbar" aria-label="Formatting"
-        style={{ display: 'flex', alignItems: 'center', flexWrap: p.isMobile ? 'nowrap' : 'wrap', overflowX: p.isMobile ? 'auto' : 'visible', ...(p.isMobile ? { scrollbarWidth: 'none' as const, WebkitOverflowScrolling: 'touch' as const } : {}), gap: 2, padding: '4px 8px', borderBottom: '1px solid var(--k-f3f4f6)', WebkitOverflowScrolling: 'touch' }}>
+        style={{ display: 'flex', alignItems: 'center', flexWrap: p.isMobile ? 'nowrap' : 'wrap', overflowX: p.isMobile ? 'auto' : 'visible', ...(p.isMobile ? { scrollbarWidth: 'none' as const, WebkitOverflowScrolling: 'touch' as const } : {}), gap: p.isMobile ? 2 : 1, padding: '4px 8px', borderBottom: '1px solid var(--k-f3f4f6)' }}>
+        {!p.isMobile && <>
+          <select aria-label="Font" title="Font" defaultValue="Arial" onChange={e => run('fontName', e.target.value)} style={{ ...selectStyle, width: 88 }}>
+            {FONTS.map(f => <option key={f} value={f}>{f}</option>)}
+          </select>
+          <select aria-label="Font size" title="Font size" defaultValue="3" onChange={e => run('fontSize', e.target.value)} style={{ ...selectStyle, width: 48 }}>
+            {SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+          {sep}
+        </>}
         {fmt('Bold', `Bold (${mod}B)`, on.bold, () => run('bold'), 'B', { fontWeight: 800 })}
         {fmt('Italic', `Italic (${mod}I)`, on.italic, () => run('italic'), 'I', { fontStyle: 'italic', fontFamily: 'Georgia,serif' })}
         {fmt('Underline', `Underline (${mod}U)`, on.underline, () => run('underline'), 'U', { textDecoration: 'underline' })}
         {fmt('Strikethrough', 'Strikethrough', on.strike, () => run('strikeThrough'), 'S', { textDecoration: 'line-through' })}
+        {!p.isMobile && <label title="Text color" aria-label="Text color" style={btn(false, { position: 'relative', flexDirection: 'column', gap: 1 })}>
+          <span style={{ fontWeight: 700, fontSize: 13, lineHeight: 1 }}>A</span>
+          <span style={{ display: 'block', height: 3, width: 14, background: '#c9922c', borderRadius: 1 }} />
+          <input type="color" defaultValue="#000000" onChange={e => run('foreColor', e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', height: '100%', minHeight: 0, cursor: 'pointer' }} />
+        </label>}
         {sep}
         {fmt('Bullet list', 'Bullet list', on.ul, () => run('insertUnorderedList'), I.ul)}
         {fmt('Numbered list', 'Numbered list', on.ol, () => run('insertOrderedList'), I.ol)}
-        {fmt('Quote', 'Quote', on.quote, () => run('formatBlock', on.quote ? 'p' : 'blockquote'), I.quote)}
+        {!p.isMobile && <>
+          {fmt('Outdent', 'Indent less', false, () => run('outdent'), I.outdent)}
+          {fmt('Indent', 'Indent more', false, () => run('indent'), I.indent)}
+          <span style={{ position: 'relative', display: 'inline-flex' }}>
+            <button type="button" onMouseDown={e => e.preventDefault()} onClick={() => setAlignOpen(v => !v)} aria-label="Alignment" aria-haspopup="true" aria-expanded={alignOpen} title="Alignment" style={btn(alignOpen)}>{I.alignLeft}</button>
+            {alignOpen && <>
+              <div onClick={() => setAlignOpen(false)} style={{ position: 'fixed', inset: 0, zIndex: 40 }} />
+              <div role="group" aria-label="Alignment" style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', top: 'calc(100% + 4px)', zIndex: 41, display: 'flex', gap: 2, padding: 4, background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,.14)' }}>
+                {fmt('Align left', 'Align left', false, () => { run('justifyLeft'); setAlignOpen(false); }, I.alignLeft)}
+                {fmt('Align center', 'Align center', false, () => { run('justifyCenter'); setAlignOpen(false); }, I.alignCenter)}
+                {fmt('Align right', 'Align right', false, () => { run('justifyRight'); setAlignOpen(false); }, I.alignRight)}
+              </div>
+            </>}
+          </span>
+        </>}
         {sep}
+        {fmt('Quote', 'Quote', on.quote, () => run('formatBlock', on.quote ? 'p' : 'blockquote'), I.quote)}
         {fmt('Add link', `Add or edit link (${mod}K)`, on.link || !!link, openLink, I.link)}
         {fmt('Clear formatting', 'Clear formatting — plain text again', false, () => { run('removeFormat'); run('unlink'); }, I.clear)}
-        {(p.onToggleTpl || p.onToggleMore) && sep}
+        {!bottom && (p.onToggleTpl || p.onToggleMore) && sep}
         {!bottom && p.onToggleTpl && <button type="button" onClick={p.onToggleTpl} aria-label="Templates" aria-expanded={p.showTpl} title="Templates" style={btn(p.showTpl, { fontSize: 13, fontWeight: 600 })}>{I.tpl}{!p.isMobile && 'Templates'}</button>}
         {!bottom && p.onToggleMore && <button type="button" onClick={p.onToggleMore} aria-label="More formatting" aria-expanded={p.showMore} title="Font, size, colour, alignment" style={btn(p.showMore, { fontSize: 13, fontWeight: 700 })}>Aa</button>}
         {!p.isMobile && !bottom && p.onDealDocs && <button type="button" onClick={p.onDealDocs} aria-label="Attach from the deal" title="Attach a document from this deal — nothing to download" style={btn(false, { marginLeft: 'auto', fontSize: 13, fontWeight: 600 })}>{I.folder}Deal docs</button>}
@@ -207,8 +246,9 @@ export function EmailBodyStyle() {
   return <style>{'.crm-email-body p{margin:0 0 .85em}.crm-email-body ul{list-style:disc;margin:0 0 .85em;padding-left:1.6em}.crm-email-body ol{list-style:decimal;margin:0 0 .85em;padding-left:1.6em}.crm-email-body li{margin:0 0 .3em}.crm-email-body blockquote{margin:.6em 0 .6em .8ex;padding-left:1.2ex;border-left:2px solid var(--k-d1d5db,#d1d5db);color:var(--k-6b7280,#6b7280)}.crm-email-body h1,.crm-email-body h2,.crm-email-body h3{margin:0 0 .6em;font-weight:700}.crm-email-body a{color:var(--k-1d4ed8,#1d4ed8);text-decoration:underline}.crm-email-body>:last-child{margin-bottom:0}'}</style>;
 }
 
-/** Second row of the full toolbar: font, size, colour, alignment, indent. */
+/** Phones only: font, size, colour, alignment and indent as a second row. On a computer these are part of EmailToolbar's one row. */
 export function EmailFontRow(p: { bodyRef: React.RefObject<HTMLDivElement | null>; isMobile: boolean; onChange?: () => void }) {
+  if (!p.isMobile) return null;
   const cmd = (c: string, v?: string) => { p.bodyRef.current?.focus(); document.execCommand(c, false, v); p.onChange?.(); };
   const tb = (extra?: React.CSSProperties): React.CSSProperties => ({ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: p.isMobile ? 40 : 32, height: p.isMobile ? 40 : 32, padding: '0 6px', background: 'none', border: 'none', borderRadius: 6, cursor: 'pointer', color: 'var(--k-374151)', fontSize: 14, fontFamily: "'DM Sans',sans-serif", ...extra });
   const sel: React.CSSProperties = { height: p.isMobile ? 40 : 30, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 13, padding: '0 6px' };
@@ -222,10 +262,10 @@ export function EmailFontRow(p: { bodyRef: React.RefObject<HTMLDivElement | null
   return (
     <div role="toolbar" aria-label="Font and alignment" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '4px 8px', background: 'var(--k-f9fafb)', borderBottom: '1px solid var(--k-f3f4f6)' }}>
       <select aria-label="Font family" defaultValue="Arial" onChange={e => cmd('fontName', e.target.value)} style={sel}>
-        {['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana', 'Trebuchet MS'].map(f => <option key={f} value={f}>{f}</option>)}
+        {FONTS.map(f => <option key={f} value={f}>{f}</option>)}
       </select>
       <select aria-label="Font size" defaultValue="3" onChange={e => cmd('fontSize', e.target.value)} style={sel}>
-        {[['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '36']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        {SIZES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
       <label title="Text color" aria-label="Text color" style={tb({ position: 'relative', flexDirection: 'column', gap: 0 })}>
         <span style={{ fontWeight: 800, fontSize: 14, lineHeight: 1 }}>A</span>
