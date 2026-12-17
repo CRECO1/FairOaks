@@ -1836,6 +1836,7 @@ function ThreadReader(p: {
                     style={{ background: 'none', border: 'none', padding: 0, marginTop: 2, cursor: 'pointer', fontSize: 12.5, color: 'var(--k-6b7280)', fontFamily: "'DM Sans',sans-serif", textAlign: 'left' }}>
                     {toSummary(m)} <span style={{ fontSize: 10 }}>{showDetails ? '▴' : '▾'}</span>
                   </button>
+                  {opensV.has(m.id) && <OpensBox isMobile={p.isMobile} people={openPeople(m)} shared={(copies.get(m.id)?.length ?? 1) < 2 && addrCount(m.to) + addrCount(m.cc) > 1} />}
                   {showDetails && (
                     <div style={{ marginTop: 6, padding: '8px 10px', background: 'var(--k-f9fafb)', border: '1px solid var(--k-eef0f2)', borderRadius: 8, fontSize: 12.5, color: 'var(--k-374151)', display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '3px 10px', overflowWrap: 'anywhere' }}>
                       <span style={{ color: 'var(--k-9ca3af)' }}>From</span><span>{m.from}</span>
@@ -1861,7 +1862,6 @@ function ThreadReader(p: {
                   </span>
                 </div>
               </div>
-              {opensV.has(m.id) && <OpensBox isMobile={p.isMobile} people={openPeople(m)} shared={(copies.get(m.id)?.length ?? 1) < 2 && addrCount(m.to) + addrCount(m.cc) > 1} />}
               <div style={{ borderTop: '1px solid var(--k-f0f0f0)', paddingTop: 12 }}><MessageFrame html={m.html} /></div>
               {m.attachments.length > 0 && (
                 <div style={{ marginTop: 14 }}>
