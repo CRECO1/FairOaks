@@ -114,6 +114,7 @@ export const FIELD_RULES: Record<string, FieldRule> = {
   lease_expiration_date: { how: 'fill', say: 'Lease expiration' }, birthday: { how: 'fill', say: 'Birthday' },
   lxp_follow_up_days: { how: 'fill' }, prospect_status: { how: 'fill', say: 'Prospect status' }, lxp_prospected_for: { how: 'fill' },
   visitor_id: { how: 'fill' },
+  primary_phone: { how: 'fill' },
   address: { how: 'group', group: 'address' }, city: { how: 'group', group: 'address' }, state: { how: 'group', group: 'address' }, zip: { how: 'group', group: 'address' },
   req_size_min: { how: 'group', group: 'requirement' }, req_size_max: { how: 'group', group: 'requirement' },
   req_price_min: { how: 'group', group: 'requirement' }, req_price_max: { how: 'group', group: 'requirement' },

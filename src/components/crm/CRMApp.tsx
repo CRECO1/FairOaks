@@ -11,6 +11,7 @@ import { businessMinutesBetween, fmtMins, stlTone, STL_COLORS, STL_LATE_MIN, wai
 import { createClient as createBrowserClient } from '@/lib/supabase/client';
 import { sanitizeHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
+import { bestPhone, phoneChoices } from '@/lib/primary-phone';
 import MfaChallenge from './MfaChallenge';
 import MfaSettings from './MfaSettings';
 import SettingsPage from './SettingsPage';
@@ -196,7 +197,7 @@ function LoginRecord({ login, isMobile }: { login: LoginRow; isMobile: boolean }
 }
 interface Profile { id: string; email: string; first_name: string; last_name: string; phone?: string; license?: string; role: Role; last_sign_in_at?: string; business_unit?: string; unit_locked?: boolean; email_signature?: string; daily_call_goal?: number | null; }
 
-interface Client { id: string; agent_id: string; business_unit?: string; assigned_agent_ids: string[]; tagged_contact_ids?: string[]; tagged_listing_ids?: string[]; first_name: string; last_name: string; business_name: string; email: string; extra_emails: string[]; phone: string; cell_phone: string; address: string; city: string; state: string; zip: string; brokerage: string; license: string; budget: string; size_range: string; asset_types: string[]; type: 'Buyer' | 'Seller' | 'Tenant' | 'Landlord/Investor' | 'Agent' | 'Broker'; tags: string[]; lead_source: string; notes: string; created_at: string; last_touched_at?: string; unsubscribed_at?: string | null; unsubscribe_token?: string; lease_expiration_date?: string | null; lxp_follow_up_days?: number | null; review_requested_at?: string | null; birthday?: string | null; is_shared?: boolean; lead_hold?: boolean | null; page_views?: number | null; visit_count?: number | null; time_on_site_sec?: number | null; }
+interface Client { id: string; agent_id: string; business_unit?: string; assigned_agent_ids: string[]; tagged_contact_ids?: string[]; tagged_listing_ids?: string[]; first_name: string; last_name: string; business_name: string; email: string; extra_emails: string[]; phone: string; cell_phone: string; primary_phone?: 'cell' | 'work' | null; address: string; city: string; state: string; zip: string; brokerage: string; license: string; budget: string; size_range: string; asset_types: string[]; type: 'Buyer' | 'Seller' | 'Tenant' | 'Landlord/Investor' | 'Agent' | 'Broker'; tags: string[]; lead_source: string; notes: string; created_at: string; last_touched_at?: string; unsubscribed_at?: string | null; unsubscribe_token?: string; lease_expiration_date?: string | null; lxp_follow_up_days?: number | null; review_requested_at?: string | null; birthday?: string | null; is_shared?: boolean; lead_hold?: boolean | null; page_views?: number | null; visit_count?: number | null; time_on_site_sec?: number | null; }
 interface CallListPerson {
   clientId: string; reason: string; heat: 'hot' | 'warm' | 'cold'; askFor: string; lastCalled: string | null; rank: number;
   view: 'opened' | 'emailed' | 'cold';
@@ -751,6 +752,8 @@ function CopiesMessage({ copies, lead, resolve, ...rest }: Omit<React.ComponentP
 }
 
 // A draft written in the Compose window counts as belonging to a card when it is addressed to that person.
+const PRIMARY_BADGE: React.CSSProperties = { fontSize: 10, background: 'var(--k-dcfce7)', color: 'var(--k-16a34a)', borderRadius: 10, padding: '1px 6px', fontWeight: 700, letterSpacing: .4, textTransform: 'uppercase', flexShrink: 0 };
+const makePrimaryBtn = (mobile: boolean): React.CSSProperties => ({ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 8, padding: mobile ? '8px 12px' : '3px 9px', minHeight: mobile ? 38 : undefined, fontSize: 12, fontWeight: 700, color: 'var(--k-a8741a)', cursor: 'pointer', fontFamily: "'DM Sans',sans-serif", whiteSpace: 'nowrap', flexShrink: 0 });
 const draftIsTo = (d: EmailDraft, email?: string | null) => !!email && `${d.to},${d.moreTo}`.toLowerCase().includes(email.trim().toLowerCase());
 
 // Gmail's bottom-of-thread buttons: Reply (just the person), and Reply all only when others are on the email.
@@ -1381,6 +1384,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   const [composeSubject, setComposeSubject] = useState('');
   // Extra people on one group email (comma-separated). The client stays the first To.
   const [composeMoreTo, setComposeMoreTo] = useState('');
+  // The client's address is first by itself until the person takes it off or puts another first; then composeMoreTo is the whole To line.
+  const [composeToFree, setComposeToFree] = useState(false);
   const [composeCc, setComposeCc] = useState('');
   const [composeBcc, setComposeBcc] = useState('');
   const [composeFollowUp, setComposeFollowUp] = useState(0);
@@ -1620,7 +1625,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   // Drafts open in place when their deal / contact card is already on screen, and via the Drafts page otherwise.
   // A card that already has a composer open is closed first (one tick) so the old text is saved under the old
   // key, and only then is the picked draft loaded.
-  const draftFill = (d: EmailDraft) => { setComposeSubject(d.subject); setComposeMoreTo(d.moreTo); setComposeCc(d.cc); setComposeBcc(d.bcc); setComposeIndividual(false); resetComposeFiles(); };
+  const draftFill = (d: EmailDraft) => { setComposeSubject(d.subject); setComposeMoreTo(d.moreTo); setComposeToFree(!d.to && !!d.moreTo.trim()); setComposeCc(d.cc); setComposeBcc(d.bcc); setComposeIndividual(false); resetComposeFiles(); };
   const draftReplyRow = async (d: EmailDraft): Promise<DealEmail | null> => {
     if (!d.context.replyToId) return null;
     const { data } = await supabase.from('crm_deal_emails').select('*').eq('id', d.context.replyToId).maybeSingle();
@@ -5282,7 +5287,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
   // The repeat warning for the contact-card composer, asked when Send is pressed: the same people, subject and text the send would post.
   const repeatCheckContact = (client: Client) => checkRepeat(session?.access_token, {
-    to: [client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, subject: composeSubject,
+    to: [composeToFree ? '' : client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, subject: composeSubject,
     body: `${contactComposeBodyRef.current?.innerHTML ?? ''}${profile?.email_signature ? gmailSignatureBlock(profile.email_signature) : ''}`,
   });
   async function sendGmailEmailToContact(client: Client, schedule?: { iso: string; label: string }, opts?: SendOpts): Promise<SendResult> {
@@ -5306,7 +5311,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
           reader.readAsDataURL(file);
         }))
       );
-      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, clientId: client.id, to: [client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams, ...draftFields(opts) };
+      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, clientId: client.id, to: [composeToFree ? '' : client.email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams, ...draftFields(opts) };
       const res = await fetch(schedule ? '/api/crm/scheduled-emails' : '/api/gmail/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session!.access_token}` },
@@ -5324,7 +5329,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         setReplyToContactEmail(null);
         setReplyingToThreadKey(null);
         clearContactComposeBody();
-        setComposeSubject(''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+        setComposeSubject(''); setComposeMoreTo(''); setComposeToFree(false); setComposeCc(''); setComposeBcc('');
         resetComposeFiles();
         if (!schedule) { loadContactEmails(client.id); logActivity(client.id, 'email', `Sent email: ${composeSubject}`); }
       }
@@ -5338,6 +5343,46 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
   // Reply / Reply all on one message, deal card. Reply goes to the sender (the contact is always on the To line);
   // Reply all adds everyone else who was on that message. Threads onto that message and quotes it.
   const selfAddrs = () => [session?.user?.email, profile?.email, ...gmailAccounts.map(a => a.email)];
+  // Every address we know for a contact: the primary, the others saved on the card, and ones they have actually written from
+  // or been written to alone (someone's card often says info@ while they write from their own address).
+  const addressChoices = (client: Client | null | undefined, rows: DealEmail[], onDeal?: string | null): string[] => {
+    const ours = new Set([...selfAddrs(), ...profiles.map(pr => pr.email)].map(a => (a ?? '').toLowerCase()).filter(Boolean));
+    const out = new Map<string, string>();
+    const add = (raw: string | null | undefined) => { const a = (raw ?? '').trim(), k = a.toLowerCase(); if (/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$/.test(a) && !out.has(k)) out.set(k, a); };
+    add(client?.email); (client?.extra_emails ?? []).forEach(add); add(onDeal);
+    const saved = out.size;
+    for (const e of rows) {
+      if (!client || e.client_id !== client.id || out.size >= saved + 5) continue;
+      const list = parseAddressList(e.direction === 'received' ? e.from_email : e.to_email);
+      if (list.length === 1 && !ours.has(list[0].email.toLowerCase())) add(list[0].email);
+    }
+    return [...out.values()];
+  };
+  async function makePrimaryEmail(c: Client, addr: string) {
+    const old = (c.email ?? '').trim();
+    if (!(await confirmDialog(`Make ${addr} the primary email for ${`${c.first_name} ${c.last_name}`.trim() || c.business_name || 'this contact'}?\n\nNew emails and campaigns will go to it.${old ? ` ${old} stays on the card.` : ''}`, { confirmLabel: 'Make primary' }))) return;
+    const seen = new Set([addr.toLowerCase()]);
+    const extra_emails = [old, ...(c.extra_emails ?? [])].map(a => (a ?? '').trim()).filter(a => { const k = a.toLowerCase(); if (!a || seen.has(k)) return false; seen.add(k); return true; });
+    const { data, error } = await supabase.from('crm_clients').update({ email: addr, extra_emails }).eq('id', c.id).select('id').maybeSingle();
+    if (error || !data) { showToast(error ? `Couldn’t change it: ${error.message}` : 'You don’t have access to change this contact.'); return; }
+    setClients(prev => prev.map(x => (x.id === c.id ? { ...x, email: addr, extra_emails } : x)));
+    setActiveClient(prev => (prev && prev.id === c.id ? { ...prev, email: addr, extra_emails } : prev));
+    // A deal keeps its own copy of the client's address (it is what the deal's email window starts with): move the ones that had the old primary.
+    const mine = deals.filter(d => d.client_id === c.id && old && (d.client_email ?? '').trim().toLowerCase() === old.toLowerCase()).map(d => d.id);
+    if (mine.length) {
+      const { error: dealErr } = await supabase.from('crm_deals').update({ client_email: addr }).in('id', mine);
+      if (dealErr) { showToast(`Primary email changed, but ${mine.length === 1 ? 'their deal still shows' : 'their deals still show'} ${old}.`); return; }
+      setDeals(prev => prev.map(d => (mine.includes(d.id) ? { ...d, client_email: addr } : d)));
+    }
+    showToast(`${addr} is now the primary email`);
+  }
+  async function makePrimaryPhone(c: Client, which: 'cell' | 'work') {
+    const { data, error } = await supabase.from('crm_clients').update({ primary_phone: which }).eq('id', c.id).select('id').maybeSingle();
+    if (error || !data) { showToast(error ? `Couldn’t change it: ${error.message}` : 'You don’t have access to change this contact.'); return; }
+    setClients(prev => prev.map(x => (x.id === c.id ? { ...x, primary_phone: which } : x)));
+    setActiveClient(prev => (prev && prev.id === c.id ? { ...prev, primary_phone: which } : prev));
+    showToast(`${which === 'cell' ? 'Cell' : 'Work number'} is now the primary number`);
+  }
   const resolverFor = (threadEmails: DealEmail[]) => { const book = nameBook(threadEmails); return (em: string) => personLabel(em, book, nameForEmail); };
   // The collapsed row of a conversation (deal card and contact card share it): names, not handles; a preview that is the message, not the signature.
   function threadHeaderProps(threadEmails: DealEmail[], expanded: boolean, onToggle: () => void, pin?: { pinned: boolean; toggle: () => void }) {
@@ -5388,7 +5433,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     const ra = replyAllRecipients(e, thread, primary, selfAddrs());
     setReplyToEmail(e);
     setComposeSubject(e.subject?.startsWith('Re:') ? e.subject : `Re: ${e.subject}`);
-    setComposeMoreTo(all ? ra.also : singleReplyTo(e, primary, selfAddrs())); setComposeCc(all ? ra.cc : ''); setComposeBcc('');
+    setComposeToFree(false); setComposeMoreTo(all ? ra.also : singleReplyTo(e, primary, selfAddrs())); setComposeCc(all ? ra.cc : ''); setComposeBcc('');
     setComposeIndividual(false);
     clearComposeBody(); resetComposeFiles();
     setShowCompose(true);
@@ -5400,7 +5445,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
     const ra = replyAllRecipients(e, thread, c.email, selfAddrs());
     setReplyToContactEmail(e);
     setComposeSubject(e.subject?.startsWith('Re:') ? e.subject : `Re: ${e.subject}`);
-    setComposeMoreTo(all ? ra.also : singleReplyTo(e, c.email, selfAddrs())); setComposeCc(all ? ra.cc : ''); setComposeBcc('');
+    setComposeToFree(false); setComposeMoreTo(all ? ra.also : singleReplyTo(e, c.email, selfAddrs())); setComposeCc(all ? ra.cc : ''); setComposeBcc('');
     setComposeIndividual(false);
     clearContactComposeBody(); resetComposeFiles();
     setShowContactCompose(false);
@@ -5512,7 +5557,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
   // ── Gmail compose & send ─────────────────────────────────────────────────────
   const repeatCheckDeal = (deal: Deal) => checkRepeat(session?.access_token, {
-    to: [deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, subject: composeSubject,
+    to: [composeToFree ? '' : deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, subject: composeSubject,
     body: `${composeBodyRef.current?.innerHTML ?? ''}${profile?.email_signature ? gmailSignatureBlock(profile.email_signature) : ''}`,
   });
   async function sendGmailEmail(deal: Deal, schedule?: { iso: string; label: string }, opts?: SendOpts): Promise<SendResult> {
@@ -5541,7 +5586,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         }))
       );
 
-      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, dealId: deal.id, to: [deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: deal.assigned_agent_ids ?? [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams, ...draftFields(opts) };
+      const sendPayload = { crmAttachments: composeCrmFiles.map(f => ({ kind: f.kind, id: f.id })), userId: session!.user.id, dealId: deal.id, to: [composeToFree ? '' : deal.client_email, composeMoreTo].filter(Boolean).join(', '), cc: composeCc, bcc: composeBcc, individual: composeIndividual, subject: composeSubject, body: fullBody, agentName, ccAgentIds: deal.assigned_agent_ids ?? [], attachments, followUpDays: composeFollowUp || undefined, ...threadingParams, ...draftFields(opts) };
       const res = await fetch(schedule ? '/api/crm/scheduled-emails' : '/api/gmail/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session!.access_token}` },
@@ -5558,7 +5603,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
         if (schedule) window.dispatchEvent(new Event('crm-scheduled-changed'));
         if (j.followUp) loadAllTasks();
         setShowCompose(false);
-        setComposeSubject(''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+        setComposeSubject(''); setComposeMoreTo(''); setComposeToFree(false); setComposeCc(''); setComposeBcc('');
         clearComposeBody();
         setReplyToEmail(null);
         resetComposeFiles();
@@ -7401,7 +7446,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   const go = () => {
                     if (openEntityRef.current?.('contact', i.contact_id) === false && n++ < 12) { setTimeout(go, 500); return; }
                     setTimeout(() => {
-                      setReplyToContactEmail(null); setComposeSubject(`Following up on ${i.listing}`); setShowContactCompose(true);
+                      setReplyToContactEmail(null); setComposeSubject(`Following up on ${i.listing}`); setComposeToFree(false); setShowContactCompose(true);
                       let k = 0;
                       const fill = () => {
                         const el = contactComposeBodyRef.current;
@@ -8834,7 +8879,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               if (person && c.business_name) return `${person} — ${c.business_name}`;
               return person || c.business_name || 'Contact'; // company-only contacts render without a leading dash
             };
-            const phoneFor = (c: Client | null) => c ? (c.phone || c.cell_phone || '') : '';
+            const phoneFor = (c: Client | null) => c ? (c.primary_phone ? bestPhone(c) : (c.phone || c.cell_phone || '')) : '';
 
             return (
               <div>
@@ -12805,7 +12850,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
               compact={isMobile && dealCompact}
               callSlot={(() => {
                 const dc = clients.find(x => x.id === activeDeal.client_id);
-                const nums = [{ label: 'Cell', num: dc?.cell_phone || '' }, { label: 'Business line', num: dc?.phone || '' }];
+                const nums: Array<{ label: string; num: string }> = phoneChoices(dc);
                 const dp = (activeDeal.client_phone || '').trim();
                 if (dp && !nums.some(n => n.num.replace(/\D/g, '').slice(-10) === dp.replace(/\D/g, '').slice(-10))) nums.push({ label: 'On the deal', num: dp });
                 if (!nums.some(n => n.num.trim())) return null;
@@ -12823,7 +12868,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 if (!gmailConnected) { setDealTab('emails'); return; }
                 setDealTab('emails'); setReplyToEmail(null);
                 clearComposeBody(); resetComposeFiles();
-                setComposeSubject(activeDeal.property ?? ''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+                setComposeSubject(activeDeal.property ?? ''); setComposeMoreTo(''); setComposeToFree(false); setComposeCc(''); setComposeBcc('');
                 setShowCompose(true);
                 setTimeout(() => document.getElementById('deal-compose')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 200);
               }}
@@ -12848,7 +12893,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                 const org = businessUnit === 'commercial' ? 'CRECO' : 'Fair Oaks Realty Group';
                 const hi = first ? `Hi ${first}, ` : 'Hi, ';
                 return (
-                  <QuickText authToken={session?.access_token} businessUnit={businessUnit} contactId={activeDeal.client_id ?? null} phone={dealTextPhone || activeDeal.client_phone || dc?.cell_phone || dc?.phone || null} name={activeDeal.client}
+                  <QuickText authToken={session?.access_token} businessUnit={businessUnit} contactId={activeDeal.client_id ?? null} phone={dealTextPhone || (dc?.primary_phone ? bestPhone(dc) : '') || activeDeal.client_phone || dc?.cell_phone || dc?.phone || null} name={activeDeal.client}
                     templates={[
                       { label: 'Checking in', body: `${hi}${me} with ${org} — just checking in${activeDeal.property ? ` on ${activeDeal.property}` : ''}. Let me know if you have any questions.` },
                       { label: 'Tried to reach you', body: `${hi}${me} with ${org} — I just tried to reach you. What's a good time to talk?` },
@@ -13188,7 +13233,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <button className="crm-btn crm-btn-gold crm-btn-sm" onClick={() => {
                         if (!showCompose) {
                           clearComposeBody();
-                          setComposeSubject(activeDeal?.property ?? ''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+                          setComposeSubject(activeDeal?.property ?? ''); setComposeMoreTo(''); setComposeToFree(false); setComposeCc(''); setComposeBcc('');
                         }
                         setReplyToEmail(null);
                         setShowCompose(v => !v);
@@ -13205,7 +13250,8 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                   {showCompose && activeDeal && (
                     <div id="deal-compose">
                     <EmailComposer isMobile={isMobile} title={replyToEmail ? 'Reply' : 'New email'} replyingTo={replyToEmail?.subject}
-                      to={activeDeal.client_email || undefined} toName={activeDeal.client}
+                      to={activeDeal.client_email || undefined} toName={activeDeal.client} toFree={composeToFree} setToFree={setComposeToFree}
+                      choices={addressChoices(clients.find(x => x.id === activeDeal.client_id), dealEmails, activeDeal.client_email)}
                       quickAdd={[...new Set([...(activeDeal.additional_contact_ids ?? []), ...(activeDeal.tagged_contact_ids ?? [])])].filter(id => id !== activeDeal.client_id).map(id => clients.find(c => c.id === id)).filter((c): c is Client => !!c && !!c.email).map(c => ({ name: `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim() || c.email, email: c.email }))}
                       mergeName={(activeDeal.client ?? '').trim().split(/\s+/)[0]} mergeProperty={activeDeal.property}
                       bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`deal:${activeDeal.id}:${replyToEmail?.gmail_thread_id ?? 'new'}`} draftContext={{ kind: 'deal', id: activeDeal.id, label: activeDeal.client, replyToId: replyToEmail?.id }}
@@ -14458,13 +14504,13 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
 
               {/* Quick actions — call / text / email / task, always in reach under the name (the first thing wanted on a phone) */}
               {(() => {
-                const ph = (c.cell_phone || c.phone || '').trim();
+                const ph = bestPhone(c);
                 const base: React.CSSProperties = { flex: 1, minWidth: 0, minHeight: isMobile ? 48 : 38, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10, border: '1px solid var(--k-e5e7eb)', background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 14, fontWeight: 700, textDecoration: 'none', cursor: 'pointer', fontFamily: "'DM Sans',sans-serif", padding: '0 8px', whiteSpace: 'nowrap' };
                 const off: React.CSSProperties = { opacity: 0.38, pointerEvents: 'none' };
                 return (
                 <>
                   <div style={{ display: 'flex', gap: 8, padding: isMobile ? '10px 14px' : '10px 28px', background: 'var(--k-fff)', borderBottom: '1px solid var(--k-f0f0f0)' }}>
-                    <CallSplit variant="tile" isMobile={isMobile} numbers={[{ label: 'Cell', num: c.cell_phone || '' }, { label: 'Business line', num: c.phone || '' }]}
+                    <CallSplit variant="tile" isMobile={isMobile} numbers={phoneChoices(c)}
                       mainStyle={{ ...base, background: '#c9922c', borderColor: '#c9922c', color: '#fff' }}
                       caretStyle={{ minHeight: isMobile ? 48 : 38 }}
                       onText={num => { setContactTextPhone(num); setContactTextFor(c.id); }} />
@@ -14476,7 +14522,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                         if (!gmailConnected || !c.email) return;
                         e.preventDefault();
                         if (!showContactCompose) {
-                          clearContactComposeBody(); setComposeSubject(''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+                          clearContactComposeBody(); setComposeSubject(''); setComposeMoreTo(''); setComposeToFree(false); setComposeCc(''); setComposeBcc('');
                           setReplyToContactEmail(null); resetComposeFiles(); setReplyingToThreadKey(null);
                           setShowContactCompose(true);
                         }
@@ -14521,34 +14567,51 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     return missing.length ? <div style={{ fontSize: 12, color: 'var(--k-9ca3af)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><span>Not on file: {missing.join(' · ')}</span><button onClick={() => openEditClient(c)} style={{ background: 'none', border: 'none', color: '#c9922c', fontSize: 12, fontWeight: 700, padding: '10px 4px', cursor: 'pointer', fontFamily: "'DM Sans',sans-serif" }}>Add</button></div> : null;
                   })()}
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: isMobile ? 8 : 12 }}>
-                    {(!isMobile || c.email) && <div style={{ background: 'var(--k-f9fafb)', borderRadius: 8, padding: isMobile ? '9px 12px' : '12px 14px', gridColumn: (isMobile || c.extra_emails?.length > 0) ? '1/-1' : undefined }}>
+                    {(!isMobile || c.email) && (() => {
+                      const all = addressChoices(c, contactEmails);
+                      const main = (c.email ?? '').trim().toLowerCase();
+                      const others = all.filter(a => a.toLowerCase() !== main);
+                      const savedSet = new Set((c.extra_emails ?? []).map(a => a.trim().toLowerCase()));
+                      return (
+                    <div style={{ background: 'var(--k-f9fafb)', borderRadius: 8, padding: isMobile ? '9px 12px' : '12px 14px', gridColumn: (isMobile || others.length > 0) ? '1/-1' : undefined }}>
                       <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginBottom: 6 }}>
-                        Email{(c.extra_emails?.length ?? 0) > 0 ? 's' : ''}
+                        Email{others.length > 0 ? 's' : ''}
                       </div>
-                      {c.email ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <a href={`mailto:${c.email}`} style={{ fontSize: 14, fontWeight: 500, color: '#c9922c', textDecoration: 'none', wordBreak: 'break-all' }}>{c.email}</a>
-                            <span style={{ fontSize: 10, background: 'var(--k-dcfce7)', color: 'var(--k-16a34a)', borderRadius: 10, padding: '1px 6px', fontWeight: 700, letterSpacing: .4, textTransform: 'uppercase', flexShrink: 0 }}>Primary</span>
-                          </div>
-                          {(c.extra_emails ?? []).map((em, i) => em.trim() ? (
-                            <a key={i} href={`mailto:${em}`} style={{ fontSize: 14, fontWeight: 500, color: 'var(--k-6b7280)', textDecoration: 'none', wordBreak: 'break-all' }}>{em}</a>
-                          ) : null)}
+                      {c.email || others.length ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? 4 : 5 }}>
+                          {c.email && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <a href={`mailto:${c.email}`} style={{ fontSize: 14, fontWeight: 500, color: '#c9922c', textDecoration: 'none', wordBreak: 'break-all' }}>{c.email}</a>
+                              <span style={PRIMARY_BADGE}>Primary</span>
+                            </div>
+                          )}
+                          {others.map(em => (
+                            <div key={em} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <a href={`mailto:${em}`} style={{ fontSize: 14, fontWeight: 500, color: 'var(--k-6b7280)', textDecoration: 'none', wordBreak: 'break-all', minWidth: 0 }}>{em}</a>
+                              {!savedSet.has(em.toLowerCase()) && <span style={{ fontSize: 11, color: 'var(--k-9ca3af)' }}>from their emails</span>}
+                              <button type="button" aria-label={`Make ${em} the primary email`} onClick={() => void makePrimaryEmail(c, em)} style={makePrimaryBtn(isMobile)}>Make primary</button>
+                            </div>
+                          ))}
                         </div>
                       ) : <span style={{ fontSize: 14, color: '#d1d5db' }}>Not provided</span>}
-                    </div>}
-                    {(!isMobile || c.phone) && <div style={{ background: 'var(--k-f9fafb)', borderRadius: 8, padding: isMobile ? '9px 12px' : '12px 14px', gridColumn: isMobile && !c.cell_phone ? '1/-1' : undefined }}>
-                      <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginBottom: 3 }}>Phone</div>
-                      {c.phone ? (
-                        <a href={`tel:${c.phone}`} style={{ fontSize: 14, fontWeight: 500, color: 'var(--k-374151)', textDecoration: 'none', ...(isMobile ? { display: 'inline-block', padding: '8px 0' } : {}) }}>{phoneDisp(c.phone)}</a>
-                      ) : <span style={{ fontSize: 14, color: '#d1d5db' }}>Not provided</span>}
-                    </div>}
-                    {(!isMobile || c.cell_phone) && <div style={{ background: 'var(--k-f9fafb)', borderRadius: 8, padding: isMobile ? '9px 12px' : '12px 14px', gridColumn: isMobile && !c.phone ? '1/-1' : undefined }}>
-                      <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginBottom: 3 }}>Cell Phone</div>
-                      {c.cell_phone ? (
-                        <a href={`tel:${c.cell_phone}`} style={{ fontSize: 14, fontWeight: 500, color: 'var(--k-374151)', textDecoration: 'none', ...(isMobile ? { display: 'inline-block', padding: '8px 0' } : {}) }}>{phoneDisp(c.cell_phone)}</a>
-                      ) : <span style={{ fontSize: 14, color: '#d1d5db' }}>Not provided</span>}
-                    </div>}
+                    </div>
+                      );
+                    })()}
+                    {([['work', 'Work Phone', c.phone], ['cell', 'Cell Phone', c.cell_phone]] as const).map(([which, label, num]) => {
+                      if (isMobile && !num) return null;
+                      // Which number is primary can be chosen once the column exists on the contact row.
+                      const canChoose = 'primary_phone' in c && !!c.phone?.trim() && !!c.cell_phone?.trim();
+                      const isPrimary = canChoose && phoneChoices(c)[0].kind === which;
+                      return (
+                        <div key={which} style={{ background: 'var(--k-f9fafb)', borderRadius: 8, padding: isMobile ? '9px 12px' : '12px 14px', gridColumn: isMobile && !(c.phone && c.cell_phone) ? '1/-1' : undefined }}>
+                          <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginBottom: 3, display: 'flex', alignItems: 'center', gap: 6 }}>{label}{isPrimary && <span style={PRIMARY_BADGE}>Primary</span>}</div>
+                          {num ? (
+                            <a href={`tel:${num}`} style={{ fontSize: 14, fontWeight: 500, color: isPrimary ? '#c9922c' : 'var(--k-374151)', textDecoration: 'none', ...(isMobile ? { display: 'inline-block', padding: '8px 0' } : {}) }}>{phoneDisp(num)}</a>
+                          ) : <span style={{ fontSize: 14, color: '#d1d5db' }}>Not provided</span>}
+                          {canChoose && !isPrimary && <div style={{ marginTop: isMobile ? 2 : 6 }}><button type="button" aria-label={`Make the ${which === 'cell' ? 'cell' : 'work'} number primary`} onClick={() => void makePrimaryPhone(c, which)} style={makePrimaryBtn(isMobile)}>Make primary</button></div>}
+                        </div>
+                      );
+                    })}
                     {(c.address || c.city || c.state || c.zip) && (
                       <div style={{ background: 'var(--k-f9fafb)', borderRadius: 8, padding: isMobile ? '9px 12px' : '12px 14px', gridColumn: '1/-1' }}>
                         <div style={{ fontSize: 11, color: 'var(--k-9ca3af)', marginBottom: 3 }}>Address</div>
@@ -15287,7 +15350,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                       <button className="crm-btn crm-btn-gold crm-btn-sm" onClick={() => {
                         if (!showContactCompose) {
                           clearContactComposeBody();
-                          setComposeSubject(''); setComposeMoreTo(''); setComposeCc(''); setComposeBcc('');
+                          setComposeSubject(''); setComposeMoreTo(''); setComposeToFree(false); setComposeCc(''); setComposeBcc('');
                           setReplyToContactEmail(null);
                           resetComposeFiles();
                           setReplyingToThreadKey(null);
@@ -15306,7 +15369,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     {/* Compose panel */}
                     {showContactCompose && (
                       <EmailComposer isMobile={isMobile} title={replyToContactEmail ? 'Reply' : 'New email'} replyingTo={replyToContactEmail?.subject}
-                        to={c.email} toName={`${c.first_name} ${c.last_name}`.trim()}
+                        to={c.email} toName={`${c.first_name} ${c.last_name}`.trim()} toFree={composeToFree} setToFree={setComposeToFree} choices={addressChoices(c, contactEmails)}
                         mergeName={c.first_name}
                         bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`contact:${c.id}:${replyToContactEmail?.gmail_thread_id ?? 'new'}`} draftContext={{ kind: 'contact', id: c.id, label: `${c.first_name} ${c.last_name}`.trim(), replyToId: replyToContactEmail?.id }}
                         moreTo={composeMoreTo} setMoreTo={setComposeMoreTo} cc={composeCc} setCc={setComposeCc}
@@ -15382,7 +15445,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                   {replyingToThreadKey === threadKey ? (
                                     <div style={{ borderTop: '2px solid #c9922c', padding: 10, background: 'var(--k-f9fafb)' }}>
                                       <EmailComposer isMobile={isMobile} title={`Reply to ${replyToContactEmail && replyToContactEmail.direction === 'received' ? emailDisplayName(replyToContactEmail.from_email) : (`${c.first_name} ${c.last_name}`.trim() || emailDisplayName(c.email))}`}
-                                        to={c.email} toName={`${c.first_name} ${c.last_name}`.trim()}
+                                        to={c.email} toName={`${c.first_name} ${c.last_name}`.trim()} toFree={composeToFree} setToFree={setComposeToFree} choices={addressChoices(c, contactEmails)}
                         mergeName={c.first_name}
                                         bcc={composeBcc} setBcc={setComposeBcc} suggest={suggestContacts} nameFor={nameForEmail} notify={showToast} draftKey={`reply:${c.id}:${threadKey}`} draftContext={{ kind: 'contact', id: c.id, label: `${c.first_name} ${c.last_name}`.trim(), replyToId: replyToContactEmail?.id }}
                                         moreTo={composeMoreTo} setMoreTo={setComposeMoreTo} cc={composeCc} setCc={setComposeCc}

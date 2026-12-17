@@ -473,6 +473,13 @@
       "has_default": false
     },
     {
+      "column": "primary_phone",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "has_default": false
+    },
+    {
       "column": "type",
       "data_type": "text",
       "udt_name": "text",

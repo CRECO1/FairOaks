@@ -58,9 +58,13 @@ const UPLOAD_BUDGET = 3_200_000; // bytes of files per email sent from this wind
 // Chips + a free-typing tail with contact suggestions. The parent only ever sees one comma-separated
 // string of plain emails, and anything still being typed is included in it, so a pending address is
 // never silently dropped.
-function AddressField({ value, onChange, placeholder, autoFocus, leading, suggest, nameFor, label }: {
-  value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean; leading?: React.ReactNode;
+function AddressField({ value, onChange, placeholder, autoFocus, suggest, nameFor, label, reorder, chipFor }: {
+  value: string; onChange: (v: string) => void; placeholder: string; autoFocus?: boolean;
   suggest?: (q: string) => Suggestion[]; nameFor?: (email: string) => string | undefined; label: string;
+  /** To line: every address after the first gets a "First" button that moves it to the front. */
+  reorder?: boolean;
+  /** How one address's chip reads, when its name alone would not say which address it is. */
+  chipFor?: (email: string) => { text: string; main?: boolean } | undefined;
 }) {
   const [chips, setChips] = useState<string[]>(() => splitAddrs(value));
   const [draft, setDraft] = useState('');
@@ -97,10 +101,13 @@ function AddressField({ value, onChange, placeholder, autoFocus, leading, sugges
   return (
     <div onClick={e => { if (e.target === e.currentTarget) inputRef.current?.focus(); }}
       style={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, padding: '6px 0' }}>
-      {leading}
       {chips.map((a, i) => (
-        <span key={a + i} style={CHIP} title={a}>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nameFor?.(a) ?? chipLabel(a)}</span>
+        <span key={a + i} style={chipFor?.(a)?.main ? { ...CHIP, background: 'var(--k-fdf6e8)', border: '1px solid var(--k-fde68a)', color: 'var(--k-92400e)' } : CHIP} title={a}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{chipFor?.(a)?.text ?? nameFor?.(a) ?? chipLabel(a)}</span>
+          {reorder && i > 0 && ADDR_VALID.test(a) && (
+            <button type="button" aria-label={`Put ${a} first`} title="Put this address first" onClick={() => { const next = [a, ...chips.filter((_, j) => j !== i)]; setChips(next); emit(next, draft); }}
+              style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 10, cursor: 'pointer', color: '#a8741a', fontSize: 11, fontWeight: 700, lineHeight: 1, padding: narrow ? '6px 8px' : '3px 6px', minWidth: 0, minHeight: 0, flexShrink: 0, whiteSpace: 'nowrap', fontFamily: "'DM Sans',sans-serif" }}>↑ First</button>
+          )}
           <button type="button" aria-label={`Remove ${a}`} onClick={() => { const next = chips.filter((_, j) => j !== i); setChips(next); emit(next, draft); }}
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--k-9ca3af)', fontSize: 15, lineHeight: 1, padding: '0 4px', minWidth: 0, minHeight: 0 }}>×</button>
         </span>
@@ -108,7 +115,7 @@ function AddressField({ value, onChange, placeholder, autoFocus, leading, sugges
       <input
         ref={inputRef}
         value={draft} autoFocus={autoFocus} inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label={label}
-        placeholder={chips.length || leading ? (narrow ? 'Add another…' : '') : placeholder}
+        placeholder={chips.length ? (narrow ? 'Add another…' : '') : placeholder}
         onFocus={() => setFocused(true)}
         onChange={e => {
           const v = e.target.value;
@@ -128,7 +135,7 @@ function AddressField({ value, onChange, placeholder, autoFocus, leading, sugges
           else if (e.key === 'Backspace' && !draft && chips.length) { const next = chips.slice(0, -1); setChips(next); emit(next, ''); }
         }}
         onBlur={() => { setFocused(false); commit(); }}
-        style={{ flex: narrow && (chips.length || leading) ? '1 1 90px' : '1 1 140px', minWidth: narrow && (chips.length || leading) ? 70 : 120, border: 'none', outline: 'none', background: 'transparent', fontSize: narrow && (chips.length || leading) ? 13.5 : 14, color: bad ? 'var(--k-dc2626)' : 'var(--k-111)', fontFamily: "'DM Sans',sans-serif", padding: narrow && (chips.length || leading) ? '2px 2px' : '6px 2px' }}
+        style={{ flex: narrow && chips.length ? '1 1 90px' : '1 1 140px', minWidth: narrow && chips.length ? 70 : 120, border: 'none', outline: 'none', background: 'transparent', fontSize: narrow && chips.length ? 13.5 : 14, color: bad ? 'var(--k-dc2626)' : 'var(--k-111)', fontFamily: "'DM Sans',sans-serif", padding: narrow && chips.length ? '2px 2px' : '6px 2px' }}
       />
       {sugg.length > 0 && (
         <div role="listbox" style={{ flexBasis: '100%', border: '1px solid var(--k-e5e7eb)', borderRadius: 10, background: 'var(--k-fff)', boxShadow: '0 6px 20px rgba(0,0,0,.10)', overflow: 'hidden', marginBottom: 4 }}>
@@ -153,8 +160,13 @@ export type EmailComposerProps = {
   variant?: 'card' | 'dock';
   title: string;
   replyingTo?: string | null;
+  /** The contact's main address: first on the To line until the person takes it off or puts another one first. */
   to?: string;
   toName?: string;
+  /** True once `to` was taken off or moved: from then on every To address, in order, is in `moreTo`. */
+  toFree?: boolean; setToFree?: (free: boolean) => void;
+  /** Every address known for this contact (main, other saved ones, ones they have written from): offered under To. */
+  choices?: string[];
   /** Other people on this deal (tagged contacts): one click adds them to To. */
   quickAdd?: Array<{ name: string; email: string }>;
   moreTo: string; setMoreTo: (v: string) => void;
@@ -216,7 +228,21 @@ export function saveFollowUp(days: number) { try { localStorage.setItem(FOLLOW_U
 
 export default function EmailComposer(p: EmailComposerProps) {
   const dock = p.variant === 'dock';
-  const hasTo = !!p.to;
+  // The address that is put first by itself. Empty once it was removed or moved (p.toFree), and in windows with no contact.
+  const to = p.toFree ? '' : (p.to ?? '');
+  const hasTo = !!to;
+  const toValue = to ? [to, p.moreTo].filter(x => x.trim()).join(', ') : p.moreTo;
+  const changeTo = (v: string) => {
+    if (!to) { p.setMoreTo(v); return; }
+    if (v === to) { p.setMoreTo(''); return; }
+    if (v.startsWith(`${to}, `)) { p.setMoreTo(v.slice(to.length + 2)); return; }
+    p.setToFree?.(true); p.setMoreTo(v);   // the main address is no longer first, or no longer there
+  };
+  const chipFor = (a: string) => {
+    const main = !!p.to && a.toLowerCase() === p.to.toLowerCase();
+    if (main) return { text: p.toName && !(p.isMobile && (p.choices?.length ?? 0) > 1) ? `${p.toName} · ${a}` : a, main };
+    return p.choices?.some(c => c.toLowerCase() === a.toLowerCase()) ? { text: a } : undefined;
+  };
   const [showCc, setShowCc] = useState(() => p.cc.trim().length > 0);
   const [showBcc, setShowBcc] = useState(() => (p.bcc ?? '').trim().length > 0);
   const [showMore, setShowMore] = useState(false);
@@ -296,8 +322,8 @@ export default function EmailComposer(p: EmailComposerProps) {
   const sep = <span style={{ width: 1, height: 18, background: 'var(--k-e5e7eb)', margin: '0 4px', flexShrink: 0 }} />;
 
   // ── draft: restore on open, autosave as you type, keep it when the window is closed ──
-  const lastRef = useRef({ subject: p.subject, moreTo: p.moreTo, cc: p.cc, bcc });
-  lastRef.current = { subject: p.subject, moreTo: p.moreTo, cc: p.cc, bcc };
+  const lastRef = useRef({ subject: p.subject, to, moreTo: p.moreTo, cc: p.cc, bcc });
+  lastRef.current = { subject: p.subject, to, moreTo: p.moreTo, cc: p.cc, bcc };
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // By the time a closing window's cleanup runs, React has detached the editor element — so keep a copy of what
   // was typed, or closing would read an empty body and wipe the very draft it is meant to keep.
@@ -329,12 +355,12 @@ export default function EmailComposer(p: EmailComposerProps) {
   const [peers, setPeers] = useState<string[]>([]); // other windows of this browser with this same draft open
   const stampOf = (v: { subject: string; to: string; moreTo: string; cc: string; bcc: string; html: string; files: Array<{ kind: string; id: string }> }) =>
     JSON.stringify([v.subject, v.to, v.moreTo, v.cc, v.bcc, v.html, v.files.map(f => `${f.kind}:${f.id}`).join(',')]);
-  const stampNow = () => { const l = lastRef.current; return stampOf({ subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, html: mirror.current.html, files: filesRef.current }); };
+  const stampNow = () => { const l = lastRef.current; return stampOf({ subject: l.subject, to: l.to, moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, html: mirror.current.html, files: filesRef.current }); };
   // Does the stored draft say exactly what is on screen, with the same CRM documents attached? (Its text goes through the same cleaning
   // the editor applies, so only real differences count.)
   const sameAsEditor = (s: ServerDraft) => {
     const l = lastRef.current; const box = document.createElement('div'); box.innerHTML = s.draft.bodyHtml ? sanitizeHtml(s.draft.bodyHtml) : '';
-    const here: DraftText = { subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: mirror.current.html, files: p.crmFiles ? draftFilesKey(filesRef.current) : '' };
+    const here: DraftText = { subject: l.subject, to: l.to, moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: mirror.current.html, files: p.crmFiles ? draftFilesKey(filesRef.current) : '' };
     return sameDraftText({ ...s.draft, bodyHtml: box.innerHTML.trim(), files: p.crmFiles ? draftFilesKey(s.draft.context.files) : '' }, here);
   };
   const enterHold = (h: DraftHold) => {
@@ -382,7 +408,7 @@ export default function EmailComposer(p: EmailComposerProps) {
     if (s === inStep.current) return;
     if (s !== written.current || !getDraft(key)) {
       const files = filesRef.current.map(f => ({ kind: f.kind, id: f.id, name: f.name, size: f.size, type: f.type, ...(f.sub ? { sub: f.sub } : {}) }));
-      writeLocalDraft({ key, subject: l.subject, to: p.to ?? '', moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, context: { ...(contextRef.current ?? { kind: 'dock' }), ...(files.length ? { files } : {}) } }, { base: baseRef.current });
+      writeLocalDraft({ key, subject: l.subject, to: l.to, moreTo: l.moreTo, cc: l.cc, bcc: l.bcc, bodyHtml: html, context: { ...(contextRef.current ?? { kind: 'dock' }), ...(files.length ? { files } : {}) } }, { base: baseRef.current });
       written.current = s;
     }
     setDraftNote('Saving…');
@@ -415,7 +441,7 @@ export default function EmailComposer(p: EmailComposerProps) {
       if (d.bodyHtml) { body.innerHTML = sanitizeHtml(d.bodyHtml); syncMirror(); }
       if (!p.subjectReadOnly && !p.subject.trim() && d.subject) p.setSubject(d.subject);
       // Recipients only come back if the caller didn't already fill them (a reply-all does).
-      if (!p.moreTo.trim() && d.moreTo) p.setMoreTo(d.moreTo);
+      if (!p.moreTo.trim() && d.moreTo) { p.setMoreTo(d.moreTo); if (!d.to) p.setToFree?.(true); }
       if (!p.cc.trim() && d.cc) { p.setCc(d.cc); setShowCc(true); }
       if (!bcc.trim() && d.bcc && p.setBcc) { p.setBcc(d.bcc); setShowBcc(true); }
       if (d.context.files?.length && p.crmFiles && !p.crmFiles.items.length) p.crmFiles.setItems(d.context.files as CrmAttachItem[]);
@@ -427,7 +453,7 @@ export default function EmailComposer(p: EmailComposerProps) {
     return () => { closing.current = true; saveNow('close'); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  useEffect(() => { scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [p.subject, p.moreTo, p.cc, bcc]);
+  useEffect(() => { scheduleSave(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [p.subject, to, p.moreTo, p.cc, bcc]);
   // Leaving the page (a reload, closing the tab): keep what was typed in the last second, which the delayed save has not written yet.
   const saveNowRef = useRef(saveNow); saveNowRef.current = saveNow;
   useEffect(() => {
@@ -445,13 +471,15 @@ export default function EmailComposer(p: EmailComposerProps) {
     syncMirror();
     if (!p.subjectReadOnly) p.setSubject(d.subject);
     p.setMoreTo(d.moreTo);
+    const free = !d.to && !!d.moreTo.trim();   // saved with the main address taken off or moved
+    p.setToFree?.(free);
     p.setCc(d.cc); if (d.cc.trim()) setShowCc(true);
     if (p.setBcc) { p.setBcc(d.bcc); if (d.bcc.trim()) setShowBcc(true); }
     const files = (d.context.files ?? []) as CrmAttachItem[];
     p.crmFiles?.setItems(files);
     takeServerDraft(key, s);
     baseRef.current = s.rev;
-    inStep.current = written.current = stampOf({ subject: p.subjectReadOnly ? p.subject : d.subject, to: p.to ?? '', moreTo: d.moreTo, cc: d.cc, bcc: p.setBcc ? d.bcc : bcc, html: mirror.current.html, files: p.crmFiles ? files : [] });
+    inStep.current = written.current = stampOf({ subject: p.subjectReadOnly ? p.subject : d.subject, to: free ? '' : (p.to ?? ''), moreTo: d.moreTo, cc: d.cc, bcc: p.setBcc ? d.bcc : bcc, html: mirror.current.html, files: p.crmFiles ? files : [] });
     clearHold();
     setDraftNote('Draft updated');
   };
@@ -636,7 +664,7 @@ export default function EmailComposer(p: EmailComposerProps) {
   useEffect(() => {
     if (count === null || count <= 0) { pending.current?.remove(); pending.current = null; return; }
     if (pending.current) { pending.current.update(count); return; }
-    const people = [p.toName || p.to || '', ...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].filter(Boolean).map(a => p.nameFor?.(a) ?? chipLabel(a));
+    const people = [to ? (p.toName || to) : '', ...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].filter(Boolean).map(a => p.nameFor?.(a) ?? chipLabel(a));
     pending.current = addPendingSend({ label: sendingToLabel(people), seconds: count, undo: () => setCount(null), reachable: () => elementReachable(undoRef.current) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [count]);
@@ -873,12 +901,7 @@ export default function EmailComposer(p: EmailComposerProps) {
         {/* To */}
         <div style={ROW}>
           <span style={LABEL}>To</span>
-          <AddressField value={p.moreTo} onChange={p.setMoreTo} placeholder="Recipients" label="To" autoFocus={dock && !hasTo} suggest={p.suggest} nameFor={p.nameFor}
-            leading={hasTo ? (
-              <span style={{ ...CHIP, padding: '3px 10px', background: 'var(--k-fdf6e8)', borderColor: 'var(--k-fde68a)', color: 'var(--k-92400e)' }} title={p.to}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.toName ? `${p.toName} · ${p.to}` : p.to}</span>
-              </span>
-            ) : undefined} />
+          <AddressField value={toValue} onChange={changeTo} placeholder="Recipients" label="To" autoFocus={dock && !hasTo} suggest={p.suggest} nameFor={p.nameFor} reorder chipFor={chipFor} />
           {(!showCc || (!showBcc && p.setBcc)) && (
             <span style={{ display: 'flex', flexShrink: 0, marginTop: 4 }}>
               {!showCc && <button type="button" onClick={() => setShowCc(true)} style={tb({ color: '#c9922c', fontWeight: 700, fontSize: 13 })}>Cc</button>}
@@ -899,8 +922,23 @@ export default function EmailComposer(p: EmailComposerProps) {
           </div>
         )}
         {(() => {
-          const have = new Set([p.to ?? '', ...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].map(x => x.toLowerCase()));
-          const rest = (p.quickAdd ?? []).filter(q => !have.has(q.email.toLowerCase()));
+          // This contact's other addresses, one tap to add. One that was taken off comes back here.
+          const have = new Set([to, ...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].map(x => x.toLowerCase()));
+          const rest = (p.choices ?? []).filter(a => !have.has(a.toLowerCase()));
+          if (!rest.length) return null;
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: p.isMobile ? '6px 12px' : '6px 12px 6px 70px', borderBottom: '1px solid var(--k-f3f4f6)', fontSize: 12, color: 'var(--k-6b7280)' }}>
+              <span>Their emails:</span>
+              {rest.map(a => (
+                <button key={a} type="button" title={`Add ${a} to To`} onClick={() => changeTo([toValue.trim().replace(/[,;]+$/, ''), a].filter(Boolean).join(', '))}
+                  style={{ ...CHIP, padding: '3px 10px', cursor: 'pointer', minHeight: p.isMobile ? 36 : undefined, overflowWrap: 'anywhere', textAlign: 'left' }}>＋ {a}</button>
+              ))}
+            </div>
+          );
+        })()}
+        {(() => {
+          const have = new Set([to, ...splitAddrs(p.moreTo), ...splitAddrs(p.cc), ...splitAddrs(p.bcc ?? '')].map(x => x.toLowerCase()));
+          const rest = (p.quickAdd ?? []).filter(q => !have.has(q.email.toLowerCase()) && !p.choices?.some(c => c.toLowerCase() === q.email.toLowerCase()));
           if (!rest.length) return null;
           return (
             <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '6px 12px 6px 70px', borderBottom: '1px solid var(--k-f3f4f6)', fontSize: 12, color: 'var(--k-6b7280)' }}>

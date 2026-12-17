@@ -1,4 +1,5 @@
 'use client';
+import { bestPhone } from '@/lib/primary-phone';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { reachOf } from '@/lib/contact-reach';
@@ -16,6 +17,7 @@ export interface ContactRow {
   id: string;
   first_name?: string | null; last_name?: string | null; business_name?: string | null;
   email?: string | null; phone?: string | null; cell_phone?: string | null;
+  primary_phone?: string | null;
   extra_emails?: string[] | null; address?: string | null; city?: string | null; zip?: string | null;
   type: string; agent_id?: string | null; business_unit?: string | null;
   tags?: string[] | null; lead_source?: string | null; asset_types?: string[] | null;
@@ -78,7 +80,7 @@ const SEGMENTS: { label: string; type: string }[] = [
 
 const nameOf = (c: ContactRow) => `${c.first_name ?? ''} ${c.last_name ?? ''}`.trim();
 const displayName = (c: ContactRow) => nameOf(c) || c.business_name || c.email || 'Unnamed contact';
-const phoneOf = (c: ContactRow) => (c.cell_phone || c.phone || '').trim();
+const phoneOf = (c: ContactRow) => bestPhone(c);
 
 export default function ContactsView(p: ContactsViewProps) {
   const { isMobile, isAdmin } = p;
