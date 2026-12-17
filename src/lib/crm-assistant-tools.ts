@@ -21,7 +21,7 @@ import { detectSigningSpots, type PrepField } from '@/lib/esign-prep';
 import { searchTexasEntities, texasEntityDetail, containsPhrase } from '@/lib/texas-entity';
 import { loadCopilotPrefs, saveCopilotPrefs, PREF_MAX, PREF_MAX_CHARS } from '@/lib/copilot-prefs';
 import { criteriaFromRow, describeCriteria, displayName, FIT_LABEL, hasCriteria as needHasCriteria, matchProperties, propertyLine, propertyTitle, sourceLabel, type MatchResult, type NeedCriteria } from '@/lib/matchmaker/match';
-import { canAct, canSee, composeMatchEmail, deliverMatchEmail, loadCandidates, loadMatchState, loadTenant, tenantNames } from '@/lib/matchmaker/server';
+import { canAct, canSee, composeMatchEmail, loadCandidates, loadMatchState, loadTenant, tenantNames } from '@/lib/matchmaker/server';
 import { dropWalledTasks, taskWalled, walledTaskOwners, type TaskLike } from '@/lib/task-walls';
 import { safeObjectName } from '@/lib/safe-object-name';
 import { emailBodyHtml } from '@/lib/copilot-email-html';
@@ -42,8 +42,12 @@ const DEAL_STAGES = ['Prospect', 'Active', 'LOI', 'In Contract', 'Closed', 'Lost
 const DEAL_TYPES = ['Buyer Purchase', 'Tenant Lease', 'Seller Listing', 'Landlord Listing'];
 const REPRESENTATION_SIDES = ['buyer', 'tenant', 'seller', 'landlord', 'intermediary', 'unknown'];
 
+const NO_SEND = 'The Copilot does not send email, so nothing was sent. Save it with save_email_draft instead: the agent opens it from Emails → Drafts and presses Send themselves.';
+
 // Call a CRM API route as the agent (same auth + RBAC as the UI).
 async function crmFetch(ctx: AgentCtx, path: string, method: string, body: unknown): Promise<{ ok: boolean; status: number; data: any }> {
+  // Whatever a tool asks for, nothing the Copilot does reaches a send-email route.
+  if (/gmail\/send|send-email|scheduled-emails/i.test(path)) return { ok: false, status: 403, data: { error: NO_SEND } };
   // The internal secret below must only ever go to our own site: in production the address is fixed, never taken from the request.
   const own = (process.env.NEXT_PUBLIC_BASE_URL ?? 'https://www.fairoaksrealtygroup.com').replace(/\/$/, '');
   const res = await fetch(`${process.env.NODE_ENV === 'production' ? own : (ctx.origin ?? own)}${path}`, {
@@ -113,11 +117,9 @@ async function loadDealContacts(db: SupabaseClient, ctx: AgentCtx, ids: string[]
 }
 
 
-// Files for send_email. Checked the same way the Copilot's other readers are (workspace + the agent's own deals), and kept small:
-// the email goes through /api/gmail/send, so the whole request must fit Vercel's 4.5 MB body limit (base64 adds a third).
-const EMAIL_ATT_MAX = 3 * 1024 * 1024;
 const MAIL_MIME: Record<string, string> = { pdf: 'application/pdf', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', csv: 'text/csv', txt: 'text/plain' };
-const asciiName = (n: string) => n.replace(/[\u2013\u2014]/g, '-').replace(/[^\x20-\x7e]/g, '').replace(/["\\\r\n]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100) || 'attachment';
+
+const asciiName = (n: string) => n.replace(/[–—]/g, '-').replace(/[^\x20-\x7e]/g, '').replace(/["\\\r\n]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100) || 'attachment';
 
 /** Where one referenced file lives, after the same access checks a read of it would get: a saved document's PDF, a file on a deal, a property's flyer, or a file attached to this chat. */
 async function locateFile(db: SupabaseClient, ctx: AgentCtx, r: Record<string, any>): Promise<{ bucket: string; path: string; name: string; unreadable: string } | { error: string }> {
@@ -182,23 +184,7 @@ async function resolveDraftFiles(db: SupabaseClient, ctx: AgentCtx, refs: Record
   return { files };
 }
 
-async function loadEmailAttachments(db: SupabaseClient, ctx: AgentCtx, refs: unknown): Promise<{ files: { name: string; mimeType: string; data: string; size: number }[] } | { error: string }> {
-  const list = Array.isArray(refs) ? refs.slice(0, 5) as Record<string, any>[] : [];
-  const files: { name: string; mimeType: string; data: string; size: number }[] = [];
-  let total = 0;
-  for (const r of list) {
-    const loc = await locateFile(db, ctx, r);
-    if ('error' in loc) return { error: loc.error };
-    const { data, error } = await db.storage.from(loc.bucket).download(loc.path);
-    if (error || !data) return { error: loc.unreadable };
-    const buf = Buffer.from(await data.arrayBuffer()), name = loc.name;
-    total += buf.length;
-    if (total > EMAIL_ATT_MAX) return { error: `Those files total about ${(total / 1048576).toFixed(1)} MB — email attachments here are limited to about 3 MB. Attach fewer or smaller files, or send a link instead.` };
-    const ext = (name.split('.').pop() ?? '').toLowerCase();
-    files.push({ name: asciiName(name), mimeType: MAIL_MIME[ext] ?? 'application/octet-stream', data: buf.toString('base64'), size: buf.length });
-  }
-  return { files };
-}
+
 
 /** An existing contact in this workspace that a create_contact would duplicate: same email, or same full name + phone. */
 async function matchDuplicateContact(db: SupabaseClient, ctx: AgentCtx, input: Record<string, any>): Promise<{ id: string; label: string; email: string | null; why: string } | null> {
@@ -553,10 +539,10 @@ export const DRIVE_WRITE_TOOLS = new Set(['create_drive_folder', 'create_drive_d
 /** Remember / forget a standing preference. Offered only once the preferences table exists (see lib/copilot-prefs). */
 export const PREF_TOOLS = new Set(['save_preference', 'forget_preference']);
 
-export const WRITE_TOOLS = new Set(['record_call', 'create_spreadsheet', 'save_preference', 'forget_preference', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_task', 'complete_task', 'add_note', 'update_deal_stage', 'generate_lease', 'start_form', 'prepare_esign', 'send_for_signature', 'send_email', 'schedule_event',
+export const WRITE_TOOLS = new Set(['record_call', 'create_spreadsheet', 'save_preference', 'forget_preference', 'create_drive_folder', 'create_drive_doc', 'edit_drive_doc', 'link_drive_doc', 'create_task', 'complete_task', 'add_note', 'update_deal_stage', 'generate_lease', 'start_form', 'prepare_esign', 'send_for_signature', 'schedule_event',
   'create_contact', 'update_contact', 'create_property', 'update_property', 'link_property_contact', 'fill_document', 'draft_campaign', 'complete_loi', 'edit_loi',
   'create_deal', 'add_contacts_to_deal', 'remove_contacts_from_deal', 'update_deal', 'save_attachment', 'attach_exhibit_to_loi', 'remove_exhibit_from_loi', 'update_loi_exhibit', 'edit_file', 'enroll_campaign_contacts', 'duplicate_campaign',
-  'save_tenant_needs', 'email_tenant_matches']);
+  'save_tenant_needs']);
 
 // ── Matchmaker helpers: a tenant's search against the Property DB (src/lib/matchmaker) ──────────────────────────────────────────────
 const MM_ASSET = ['Retail', 'Industrial', 'Office', 'Flex', 'Mixed-Use', 'Land', 'Medical'];
@@ -700,11 +686,11 @@ export const TOOLS: Anthropic.Tool[] = [
       move_in_by: { type: ['string', 'null'], description: 'YYYY-MM-DD' },
       must_haves: { type: ['string', 'null'] },
       actively_searching: { type: 'boolean' }, email_new_matches: { type: 'boolean' } }, required: ['contact_id'] } },
-  { name: 'email_tenant_matches', description: "Email the best matches for a contact's SAVED search as a nicely laid-out email. audience 'agent' = a copy to the agent's own inbox; audience 'tenant' = to the tenant/buyer from the agent's own Gmail, with the agent's signature. WRITE + OUTWARD — calling this only QUEUES it: the agent sees a confirmation card with the recipient, subject and the listings, and NOTHING is sent until they click Confirm. Choose property_ids from find_tenant_matches, or omit them to take the best few. Use 'tenant' only when the agent asked to email the tenant. Add a short `note` (the agent's own words) for a tenant email only if the agent gave you something to say.",
+  { name: 'draft_tenant_matches', description: "Write an email to a tenant or buyer with the best matches for their SAVED search and save it in the agent's drafts (Emails → Drafts), addressed to that contact. Nothing is sent: the agent opens it, edits it and presses Send themselves. Runs right away. Choose property_ids from find_tenant_matches, or omit them to take the best few. Add a short `note` (the agent's own words, used as the opening) only if the agent gave you something to say.",
     input_schema: { type: 'object', properties: {
-      contact_id: { type: 'string' }, audience: { type: 'string', enum: ['agent', 'tenant'] },
+      contact_id: { type: 'string' },
       property_ids: { type: 'array', items: { type: 'string' }, description: 'property_id values from find_tenant_matches' },
-      note: { type: 'string', description: 'Optional personal note at the top of a tenant email' } }, required: ['contact_id', 'audience'] } },
+      note: { type: 'string', description: 'Optional opening lines for the email' } }, required: ['contact_id'] } },
   { name: 'list_forms', description: 'List the available transaction-doc form templates (leases, contracts, addenda, etc.) — name, form_code, category.',
     input_schema: { type: 'object', properties: {} } },
   { name: 'autofill_loi', description: "Pre-fill a Letter of Intent and report what it could and could not fill, with where each value came from. READ-ONLY — it creates nothing. A deal is OPTIONAL: pass deal_id when there is one, or contact_id alone, or NEITHER and just let the agent's own details and today's date fill while they give you the rest. Always run this before complete_loi.",
@@ -741,13 +727,7 @@ export const TOOLS: Anthropic.Tool[] = [
     input_schema: { type: 'object', properties: { submission_id: { type: 'string' }, signers: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, email: { type: 'string' }, role: { type: 'string' } }, required: ['name', 'email'] } }, message: { type: 'string' } }, required: ['submission_id', 'signers'] } },
 
   // ── Comms & scheduling (Layer 3) ──────────────────────────────────────────
-  { name: 'send_email', description: "Send an email to a contact from the agent's own Gmail, optionally with documents attached (a saved document or LOI as a PDF, a deal file, or a file the agent attached to the chat). Write the full email yourself. WRITE + OUTWARD — this emails a real person, but calling this tool only QUEUES it: the agent sees a confirmation card with the recipient, subject, full body and attachment names, and NOTHING is sent until they click Confirm. Use it when the agent wants the email SENT. When they ask for a draft, or for it to be in their drafts, use save_email_draft instead.",
-    input_schema: { type: 'object', properties: { contact_id: { type: 'string', description: 'The contact to email (their email is looked up)' }, subject: { type: 'string' }, body: { type: 'string', description: 'The complete email body — write it in full, no placeholders, laid out like a real email: greeting on its own line, a blank line between paragraphs, "- " for bullet points, sign-off on its own lines. **bold** and [text](https://link) work. No subject line in here and no signature block (their Gmail signature is added).' },
-      deal_id: { type: 'string', description: 'Optional: the deal this email is about, so it is logged on that deal too.' },
-      cc: { type: 'array', items: { type: 'string' }, description: 'Optional extra recipients (email addresses) to copy.' },
-      email_only: { type: 'boolean', description: 'Set true ONLY when the agent explicitly asked for a plain email about a meeting instead of a calendar invite. Meeting invites go through schedule_event.' },
-      attachments: { type: 'array', description: 'Optional files to attach. Each item has exactly ONE of: flyer_listing_id (the flyer / brochure PDF saved on a property — the property\'s id; get_property shows flyer_path when it has one), submission_id (a saved CRM document or Letter of Intent — its PDF is attached), deal_file_id (a file on a deal\'s Docs tab), attachment_id (a file the agent attached to this chat). Flyers can be up to 15 MB; the other kinds about 3 MB in total.', items: { type: 'object', properties: { flyer_listing_id: { type: 'string' }, submission_id: { type: 'string' }, deal_file_id: { type: 'string' }, attachment_id: { type: 'string' } } } } }, required: ['contact_id', 'subject', 'body'] } },
-  { name: 'save_email_draft', description: "Write an email and save it in the agent's own drafts (Emails → Drafts), ready for them to open, edit and send. Nothing is sent and no confirmation is needed: it runs right away. This is the tool for \"draft an email to…\", \"write up an email\", \"put it in my drafts\", \"save it as a draft\". To change a draft that already exists (\"make it shorter\", \"add the brochure\", \"cc Zack\"), pass its draft_id and only what changes — never save a second copy.",
+  { name: 'save_email_draft', description: "Write an email and save it in the agent's own drafts (Emails → Drafts), ready for them to open, edit and send. You cannot send email: this is how EVERY email request is handled — \"draft an email to…\", \"email Ronnie that…\", \"send her…\", \"shoot him a note\", \"put it in my drafts\". Nothing is sent and no confirmation is needed: it runs right away, and the agent presses Send themselves. To change a draft that already exists (\"make it shorter\", \"add the brochure\", \"cc Zack\"), pass its draft_id and only what changes — never save a second copy.",
     input_schema: { type: 'object', properties: {
       contact_id: { type: 'string', description: 'The contact it is to; their email address is filled in. Omit if the agent gave an address (use to) or nobody yet.' },
       to: { type: 'array', items: { type: 'string' }, description: 'Recipient email addresses, when not (or not only) a contact. On an update this replaces the To line.' },
@@ -1939,43 +1919,24 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
       }
 
       // ── Layer 3: comms & scheduling ────────────────────────────────────────
-      case 'send_email': {
-        { const bad = await outOfWorkspace(db, ctx, 'crm_clients', String(input.contact_id), 'Contact'); if (bad) return bad; }
-        const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, email, business_unit').eq('id', input.contact_id).single();
-        if (!c) return j({ error: 'Contact not found' });
-        if (!c.email) return j({ error: 'That contact has no email address on file.' });
-        if (ctx.businessUnit && c.business_unit !== ctx.businessUnit) return j({ error: 'Contact is in a different workspace' });
-        const { data: agent } = await db.from('crm_profiles').select('first_name, last_name').eq('id', ctx.userId).single();
-        const agentName = `${agent?.first_name ?? ''} ${agent?.last_name ?? ''}`.trim();
-        let attachments: { name: string; mimeType: string; data: string }[] = [], names: string[] = [];
-        // Flyers are big: the send route attaches them itself from storage, so they never ride in the request body.
-        const crmAttachments: { kind: 'listing_flyer'; id: string }[] = [];
-        if (Array.isArray(input.attachments) && input.attachments.length) {
-          const refs = input.attachments as Record<string, any>[];
-          for (const f of refs.filter(x => x?.flyer_listing_id)) {
-            const loc = await locateFile(db, ctx, f);
-            if ('error' in loc) return j({ error: loc.error });
-            crmAttachments.push({ kind: 'listing_flyer', id: String(f.flyer_listing_id) }); names.push(loc.name);
-          }
-          const loaded = await loadEmailAttachments(db, ctx, refs.filter(x => !x?.flyer_listing_id));
-          if ('error' in loaded) return j({ error: loaded.error });
-          attachments = loaded.files.map(({ name, mimeType, data }) => ({ name, mimeType, data })); names = [...names, ...loaded.files.map(f => f.name)];
-        }
-        let dealId: string | undefined;
-        if (input.deal_id) {
-          const deal = await loadDealForWrite(db, ctx, String(input.deal_id));
-          if (typeof deal === 'string') return deal;
-          dealId = String(input.deal_id);
-        }
-        const cc = Array.isArray(input.cc) ? input.cc.map(String).filter(Boolean).slice(0, 10) : undefined;
-        const r = await crmFetch(ctx, '/api/gmail/send', 'POST', { userId: ctx.userId, clientId: input.contact_id, ...(dealId ? { dealId } : {}), to: c.email, ...(cc?.length ? { cc } : {}), subject: input.subject, body: emailBodyHtml(input.body), agentName, ...(attachments.length ? { attachments } : {}), ...(crmAttachments.length ? { crmAttachments } : {}) });
-        // The repeat warning (lib/gmail-send.ts): this person already got nearly this email in the last day. Only a person can say "Send again".
-        if (!r.ok && r.data?.code === 'REPEAT') return j({ ok: false, sent: false, error: `${r.data.error} Do not retry, reword or resend it. Tell the agent it was NOT sent and why; if they do want a second copy, they can send it from the email window, which asks them to confirm.` });
-        if (!r.ok) return j({ error: r.data?.error || 'Could not send the email — the agent may need to connect Gmail in Settings.' });
-        await logCopilot(db, ctx, `Emailed ${c.email} — “${input.subject}”${names.length ? ` (attached: ${names.join(', ')})` : ''}`, input.contact_id);
-        return j({ ok: true, sent: true, to: c.email, attached: names });
-      }
+      // Zack, 2026-12-17: the Copilot never sends email. These names stay only to refuse an approval card or a chat from before that.
+      case 'send_email':
+      case 'email_tenant_matches':
+        return j({ error: NO_SEND, sent: false });
       case 'list_email_drafts': return listEmailDrafts(db, ctx.userId, input.query);
+      case 'draft_tenant_matches': {
+        const cc = crmCtx(ctx);
+        const { row } = await loadTenant(db, String(input.contact_id ?? ''));
+        if (!row || !canSee(cc, row) || (await lockedClientIds(cc)).has(row.id)) return j({ error: 'Contact not found' });
+        if (!canAct(cc, row)) return j({ error: "That contact isn't assigned to you" });
+        const ids = (Array.isArray(input.property_ids) ? input.property_ids : []).map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 20);
+        const c = await composeMatchEmail(db, row, { brokerId: ctx.userId, audience: 'client', propertyIds: ids.length ? ids : undefined, note: typeof input.note === 'string' ? input.note.slice(0, 2000) : undefined });
+        if ('error' in c) return j({ error: c.error });
+        const body = `${c.email.text.replace(/^ {2}[+?] /gm, '- ').replace(/^ {2}/gm, '')}\n\nWant to tour any of these? Just reply and I’ll set it up.`;
+        const out = await saveEmailDraft({ subject: c.email.subject, body }, { db, userId: ctx.userId, contact: { email: row.email?.trim() || null, label: tenantNames(row).name }, resolveFiles: async () => ({ files: [] }) });
+        if (out.made) await logCopilot(db, ctx, `Saved an email draft with ${c.results.length} matching listing${c.results.length === 1 ? '' : 's'} for ${tenantNames(row).name} (not sent)`, row.id);
+        return out.result;
+      }
       case 'save_email_draft': {
         let contact: { email: string | null; label: string } | null = null;
         if (input.contact_id) {
@@ -2039,22 +2000,6 @@ async function runToolRaw(name: string, input: Record<string, any>, ctx: AgentCt
         if (error) return j({ error: error.message });
         await logCopilot(db, ctx, `Saved the search for ${tenantNames(row).name}: ${describeCriteria(merged) || 'cleared'}`, row.id);
         return j({ ok: true, saved: describeCriteria(merged), actively_searching: patch.req_active ?? !!row.req_active, morning_email_on: patch.req_auto_match ?? !!row.req_auto_match });
-      }
-      case 'email_tenant_matches': {
-        const cc = crmCtx(ctx);
-        const audience = input.audience === 'tenant' ? 'client' : input.audience === 'agent' ? 'agent' : null;
-        if (!audience) return j({ error: "audience must be 'agent' (a copy to the agent's own inbox) or 'tenant'" });
-        const { row, setupMissing } = await loadTenant(db, String(input.contact_id ?? ''));
-        if (!row || !canSee(cc, row) || (await lockedClientIds(crmCtx(ctx))).has(row.id)) return j({ error: 'Contact not found' });
-        if (setupMissing) return j({ error: 'Emailing matches needs a one-time database update that has not been applied yet — an admin has to run it.' });
-        if (audience === 'client' && !canAct(cc, row)) return j({ error: "That contact isn't assigned to you" });
-        const ids = (Array.isArray(input.property_ids) ? input.property_ids : []).map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 20);
-        const c = await composeMatchEmail(db, row, { brokerId: ctx.userId, audience, propertyIds: ids.length ? ids : undefined, note: typeof input.note === 'string' ? input.note.slice(0, 2000) : undefined });
-        if ('error' in c) return j({ error: c.error });
-        const sent = await deliverMatchEmail(db, cc, row, c, audience);
-        if (!sent.ok) return j({ error: sent.error });
-        await logCopilot(db, ctx, `Emailed ${c.results.length} matching listing${c.results.length === 1 ? '' : 's'} to ${sent.to}`, row.id);
-        return j({ ok: true, sent: true, to: sent.to, listings: c.results.length, subject: c.email.subject });
       }
       case 'schedule_event': {
         let clientName: string | undefined;
@@ -2399,23 +2344,11 @@ export async function precheckWrite(name: string, input: Record<string, any>, ct
     const f = await resolveDriveFolder(ctx, { folder_path: input.folder_path }, false);
     return 'error' in f ? JSON.stringify({ error: f.error }) : null;
   }
-  if (name === 'save_tenant_needs' || name === 'email_tenant_matches') {
+  if (name === 'save_tenant_needs') {
     // Fail before the confirmation card, not after the agent has clicked it.
     const { row } = await loadTenant(admin(), String(input.contact_id ?? ''));
     if (!row || !canSee(crmCtx(ctx), row) || (await lockedClientIds(crmCtx(ctx))).has(row.id)) return j({ error: 'Contact not found' });
-    if ((name === 'save_tenant_needs' || input.audience === 'tenant') && !canAct(crmCtx(ctx), row)) return j({ error: "That contact isn't assigned to you" });
-    if (name === 'email_tenant_matches' && input.audience === 'tenant' && !row.email) return j({ error: 'That contact has no email address on file.' });
-  }
-  if (name === 'send_email' && !input.email_only) {
-    const text = `${input.subject ?? ''} ${String(input.body ?? '').replace(/<[^>]+>/g, ' ')}`;
-    // "Great meeting you Tuesday" and "thanks for the tour today" are about a meeting that already happened: a follow-up, not an invite.
-    const subj = String(input.subject ?? '')
-      .replace(/\bmeeting (with )?(you|y['’]?all|u)\b/gi, ' ')
-      .replace(/\b(thanks?|thank you) for (the |your |our )?(time|tour|showing|walk-?through|site walk|site visit|meeting|lunch|appointment)\b/gi, ' ')
-      .replace(/\bfollow(ing)?[- ]?up\b.*$/i, ' ');
-    if (MEETING_WORDS.test(subj) && WHEN_WORDS.test(text)) {
-      return j({ error: 'This email reads like a meeting invite (a meeting/tour/lunch with a date or time). Meeting invites are Google Calendar invites, not emails: call schedule_event with the date, start time, location and the guests as attendees. Only if the agent explicitly asked for a plain email instead, call send_email again with email_only: true.' });
-    }
+    if (!canAct(crmCtx(ctx), row)) return j({ error: "That contact isn't assigned to you" });
   }
   if (name === 'create_task' && input.due_date) {
     const dp = dateProblem(input.due_date, input.weekday, { allowPast: true });
@@ -2462,150 +2395,11 @@ async function describeWriteRichBase(name: string, input: Record<string, any>, c
     const body = String(input.content ?? '').trim();
     return `${describeWrite(name, input)}\n\n${body.slice(0, 1500)}${body.length > 1500 ? `\n… (${body.length.toLocaleString()} characters in all)` : ''}`;
   }
-  if (name === 'email_tenant_matches') {
-    // The confirmation card shows exactly what would go out: who it is to, the subject, and each listing.
-    try {
-      const db = admin();
-      const { row } = await loadTenant(db, String(input.contact_id ?? ''));
-      if (row && canSee(crmCtx(ctx), row) && !(await lockedClientIds(crmCtx(ctx))).has(row.id)) {
-        const audience = input.audience === 'tenant' ? 'client' : 'agent';
-        const ids = (Array.isArray(input.property_ids) ? input.property_ids : []).map(String).filter((x: string) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 20);
-        const c = await composeMatchEmail(db, row, { brokerId: ctx.userId, audience, propertyIds: ids.length ? ids : undefined, note: typeof input.note === 'string' ? input.note.slice(0, 2000) : undefined });
-        if ('error' in c) return `${describeWrite(name, input)}\n\n⚠️ ${c.error}`;
-        const list = c.results.map((r, i) => `${i + 1}. ${propertyTitle(r.property)} — ${propertyLine(r.property)} (${FIT_LABEL[r.fit]})`).join('\n');
-        const note = typeof input.note === 'string' && input.note.trim() ? `\n\nYour note: ${input.note.trim().slice(0, 600)}` : '';
-        return `${describeWrite(name, input)}\n\nTo: ${c.to ?? '— no address on file —'}\nSubject: ${c.email.subject}\n\n${list}${note}\n\nIt goes out only when you confirm.`;
-      }
-    } catch { /* fall back to the one-line description */ }
-  }
-  if (name === 'send_email') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      const { data: c } = await db.from('crm_clients').select('first_name, last_name, business_name, email, business_unit').eq('id', input.contact_id).maybeSingle();
-      if (c && (!ctx.businessUnit || c.business_unit === ctx.businessUnit) && !(await heldClientIds(db, ctx)).includes(String(input.contact_id))) {
-        const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || c.business_name || 'contact';
-        const body = htmlToText(emailBodyHtml(input.body));
-        const ccLine = Array.isArray(input.cc) && input.cc.length ? `\nCc: ${input.cc.join(', ')}` : '';
-        let attLine = '';
-        if (Array.isArray(input.attachments) && input.attachments.length) {
-          const refs = input.attachments as Record<string, any>[];
-          const flyers = await Promise.all(refs.filter(x => x?.flyer_listing_id).map(f => locateFile(db, ctx, f)));
-          const loaded = await loadEmailAttachments(db, ctx, refs.filter(x => !x?.flyer_listing_id));
-          const problem = flyers.map(f => ('error' in f ? f.error : '')).find(Boolean) || ('error' in loaded ? loaded.error : '');
-          attLine = problem || 'error' in loaded ? `\n⚠️ Attachments: ${problem}` : `\n📎 Attached: ${[...flyers.map(f => ('name' in f ? f.name : '')), ...loaded.files.map(f => `${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`)].join(', ')}`;
-        }
-        return `📧 Send from your Gmail to ${who} <${c.email ?? 'no email on file'}>${ccLine}\nSubject: ${input.subject}${attLine}\n\n${body}`;
-      }
-    } catch { /* fall through to the generic text */ }
-  }
-  if (name === 'enroll_campaign_contacts' || name === 'duplicate_campaign') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      const camp = await loadCampaignForBuild(db, ctx, String(input.campaign_id));
-      if (typeof camp !== 'string') {
-        if (name === 'enroll_campaign_contacts') {
-          if (camp.status === 'active') return `⚠️ “${camp.name}” is LIVE — only the broker can add recipients to it. Confirming will be refused.`;
-          if (camp.status !== 'draft') return `⚠️ “${camp.name}” is ${camp.status}, not a draft — recipients can only be added to a draft. Confirming will be refused.`;
-          const a = await resolveAudience(db, ctx, input);
-          const how = [(input.types as string[] | undefined)?.length ? `type: ${(input.types as string[]).join(', ')}` : '', (input.tags as string[] | undefined)?.length ? `tags: ${(input.tags as string[]).join(', ')}` : '', (input.contact_ids as string[] | undefined)?.length ? `${(input.contact_ids as string[]).length} named contact(s)` : ''].filter(Boolean).join(' · ');
-          return `👥 Add ${a.ids.length} recipient${a.ids.length !== 1 ? 's' : ''} to the ${camp.status} campaign “${camp.name}”${how ? ` (${how})` : ''}\n${a.sample.length ? `e.g. ${a.sample.join(', ')}${a.total > a.sample.length ? '…' : ''}\n` : ''}${a.capped ? 'Capped at 500 — the rest can be added in a second step.\n' : ''}${a.skippedNoEmail ? `${a.skippedNoEmail} matching contact${a.skippedNoEmail !== 1 ? 's have' : ' has'} no email and are skipped.\n` : ''}Nothing is emailed — it only builds the audience; the broker activates campaigns.`;
-        }
-        return `⧉ Copy “${camp.name}” as a NEW draft${input.copy_recipients ? ' with its recipients' : ' (no recipients)'}${input.name ? ` named “${input.name}”` : ''}. No send date; nothing is emailed — the broker activates campaigns.`;
-      }
-    } catch { /* fall through */ }
-  }
-  if (name === 'draft_campaign') {
-    return `✉️ Save “${input.name}” as an UNSENT draft campaign${input.send_date ? ` (planned for ${input.send_date})` : ''}\nSubject: ${input.email_subject}\nNothing is emailed and nobody is enrolled — the broker reviews and activates campaigns.`;
-  }
-  if (name === 'record_call' && input.contact_id) {
-    const { data: c } = await admin().from('crm_clients').select('first_name, last_name, business_name').eq('id', input.contact_id).maybeSingle();
-    const who = [c?.first_name, c?.last_name].filter(Boolean).join(' ') || c?.business_name;
-    if (who) return describeWrite(name, { ...input, contact_name: who });
-  }
-  if (name === 'create_contact') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      const dup = await findDuplicateContact(db, ctx, input);
-      if (dup) return `⚠️ ${dup.label} is ALREADY in the CRM with ${dup.why} — confirming will not add a duplicate. (Ask me to open or update that contact instead.)`;
-    } catch { /* fall through to the generic text */ }
-  }
-  // Deal writes carry opaque ids: show the agent WHO and WHAT they're approving, and warn about a duplicate up front.
-  if (name === 'edit_file') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      let file = 'the file', dealId: string | null = null;
-      if (input.attachment_id) file = (await findAttachmentById(db, ctx.userId, String(input.attachment_id)))?.name ?? file;
-      else if (input.deal_file_id) { const { data: f } = await db.from('crm_deal_docs').select('name, deal_id').eq('id', input.deal_file_id).maybeSingle(); file = f?.name ?? file; dealId = f?.deal_id ?? null; }
-      const lines = ((input.edits ?? []) as Record<string, any>[]).slice(0, 10).map(e => {
-        switch (e.op) {
-          case 'replace': return `replace “${e.find}” → “${e.replace}”`;
-          case 'delete_text': return `delete “${e.find}”`;
-          case 'delete_paragraph': return `delete the paragraph containing “${e.containing}”`;
-          case 'insert_paragraph': return `add a paragraph${e.after ? ` after “${String(e.after).slice(0, 40)}”` : e.position === 'start' ? ' at the start' : ' at the end'}: “${String(e.text ?? '').slice(0, 80)}”`;
-          case 'add_text': return `write “${String(e.text ?? '').slice(0, 60)}”${e.anchor ? ` ${e.placement || 'right'} of “${String(e.anchor).slice(0, 40)}”` : ` at page ${e.page || 1} (${e.x}, ${e.y})`}`;
-          case 'delete_pages': return `delete page${(e.pages ?? [e.page]).length === 1 ? '' : 's'} ${(e.pages ?? [e.page]).join(', ')} — the pages are dropped from the new copy`;
-          case 'remove_text': return `remove “${e.find}”${e.page ? ` on page ${e.page}` : ''}${e.permanent ? ' — PERMANENT (page rebuilt as an image)' : ' — hidden with a white box only (words stay in the file)'}`;
-          default: return String(e.op);
-        }
-      });
-      let where = 'the same deal';
-      const did = input.deal_id || dealId;
-      if (did) { const { data: d } = await db.from('crm_deals').select('client, property').eq('id', did).maybeSingle(); if (d) where = `the deal ${d.client}${d.property ? ` — ${d.property}` : ''}`; }
-      else if (input.listing_id) { const { data: l } = await db.from('crm_listings').select('name').eq('id', input.listing_id).maybeSingle(); if (l) where = `the property ${l.name}`; }
-      return `✏️ Edit “${file}”:\n${lines.map(l => `  • ${l}`).join('\n')}\nThe edited copy is filed on ${where} as a NEW file — the original stays as it is.`;
-    } catch { /* fall through */ }
-  }
-  if (name === 'attach_exhibit_to_loi') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      const { data: sub } = await db.from('crm_form_submissions').select('title, builder_data').eq('id', input.submission_id).maybeSingle();
-      const n = ((sub?.builder_data as { exhibits?: unknown[] } | null)?.exhibits ?? []).length;
-      let file = 'the file';
-      if (input.attachment_id) file = (await findAttachmentById(db, ctx.userId, String(input.attachment_id)))?.name ?? file;
-      else if (input.deal_file_id) { const { data: f } = await db.from('crm_deal_docs').select('name').eq('id', input.deal_file_id).maybeSingle(); file = f?.name ?? file; }
-      return `📎 Staple “${file}” onto the end of “${sub?.title ?? 'the Letter of Intent'}” as EXHIBIT ${exhibitLetter(n)}${input.title ? ` — ${input.title}` : ''}\nThe letter, its signature page and the exhibit become one PDF${input.cover_sheet === false ? ' — the file merged straight in, NO cover sheet' : ''}, rebuilt now. Nothing is sent for signature.`;
-    } catch { /* fall through */ }
-  }
-  if (name === 'save_attachment') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      const att = await findAttachmentById(db, ctx.userId, String(input.attachment_id ?? ''));
-      let where = 'the record';
-      if (input.deal_id) { const { data: d } = await db.from('crm_deals').select('client, property').eq('id', input.deal_id).maybeSingle(); if (d) where = `the deal ${d.client}${d.property ? ` — ${d.property}` : ''} (Docs tab)`; }
-      else if (input.listing_id) { const { data: l } = await db.from('crm_listings').select('name').eq('id', input.listing_id).maybeSingle(); if (l) where = `the property ${l.name} (Documents)`; }
-      return `📎 File “${input.name || att?.name || 'the attachment'}” onto ${where}`;
-    } catch { /* fall through */ }
-  }
-  if (name === 'create_deal' || name === 'add_contacts_to_deal' || name === 'remove_contacts_from_deal') {
-    try {
-      const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, { auth: { persistSession: false } });
-      const ids = [...new Set([input.contact_id, input.make_primary_contact_id, ...((input.contact_ids ?? []) as string[]), ...((input.also_contact_ids ?? []) as string[])].filter(Boolean))] as string[];
-      const { data: ppl } = ids.length ? await db.from('crm_clients').select('id, first_name, last_name, business_name').in('id', ids) : { data: [] as any[] };
-      const nm = (id: string) => { const c = (ppl ?? []).find(x => x.id === id); return c ? contactLabel(c) : 'a contact'; };
-      if (name === 'create_deal') {
-        const lines = [`🗂 Create a deal in the pipeline`, `  • Client: ${nm(input.contact_id)}`, `  • Type: ${input.type}`, `  • Property: ${input.property || '—'}${input.listing_id ? ' (linked to the property record)' : ''}`,
-          `  • Value: ${input.value ? `$${Number(input.value).toLocaleString()}` : '—'}`, `  • Stage: ${input.stage ?? 'Prospect'}`];
-        if (input.representation_side) lines.push(`  • We represent: ${input.representation_side}`);
-        const extra = ((input.also_contact_ids ?? []) as string[]).map(nm);
-        if (extra.length) lines.push(`  • Also tagged: ${extra.join(', ')}`);
-        if (input.notes) lines.push(`  • Notes: ${String(input.notes).slice(0, 200)}`);
-        const { data: open } = await db.from('crm_deals').select('property, stage').eq('client_id', input.contact_id).not('stage', 'in', '("Closed","Lost")');
-        const dup = (open ?? []).filter(d => input.property && samePropertyText(d.property, input.property));
-        if (dup.length && input.force !== true) lines.push(`⚠️ ${nm(input.contact_id)} already has an open deal for this property (${dup[0].stage}) — it will NOT be duplicated.`);
-        return lines.join('\n');
-      }
-      const verb = name === 'add_contacts_to_deal' ? 'Add' : 'Remove';
-      const who = ((input.contact_ids ?? []) as string[]).map(nm);
-      const { data: dl } = await db.from('crm_deals').select('client, property, type, stage').eq('id', input.deal_id).maybeSingle();
-      const dealName = dl ? `${dl.client}${dl.property ? ` — ${dl.property}` : ''} (${dl.type}, ${dl.stage})` : 'the deal';
-      return `${verb} ${who.join(', ') || 'the contacts'} ${name === 'add_contacts_to_deal' ? 'to' : 'from'} the deal: ${dealName}${input.make_primary_contact_id ? `\nMake ${nm(input.make_primary_contact_id)} the primary client (the current one stays tagged)` : ''}`;
-    } catch { /* fall through to the generic text */ }
-  }
   return describeWrite(name, input);
 }
 
 
-const CARD_TARGET_TOOLS = new Set(['update_deal_stage', 'complete_task', 'add_note', 'update_contact', 'update_property', 'link_property_contact', 'fill_document', 'prepare_esign', 'send_for_signature', 'create_task', 'send_email', 'update_deal']);
+const CARD_TARGET_TOOLS = new Set(['update_deal_stage', 'complete_task', 'add_note', 'update_contact', 'update_property', 'link_property_contact', 'fill_document', 'prepare_esign', 'send_for_signature', 'create_task', 'update_deal']);
 
 /**
  * What the agent sees on an approval card. The base text says WHAT is being done; this adds WHO/WHICH (the real deal, contact, property,
@@ -2624,7 +2418,7 @@ export async function describeWriteRich(name: string, input: Record<string, any>
         one('crm_listings', input.listing_id, 'name, address'), one('crm_form_submissions', input.submission_id, 'title'), one('crm_tasks', input.task_id, 'title, due_date'),
       ]);
       if (deal) head.push(`Deal: ${deal.client}${deal.property ? ` — ${deal.property}` : ''} (${deal.stage})`);
-      if (contact && name !== 'send_email') head.push(`Contact: ${contactLabel(contact as any)}`);
+      if (contact) head.push(`Contact: ${contactLabel(contact as any)}`);
       if (listing) head.push(`Property: ${listing.name}${listing.address ? ` — ${listing.address}` : ''}`);
       if (sub) head.push(`Document: ${sub.title}`);
       if (task) head.push(`Task: ${task.title}${task.due_date ? ` (due ${task.due_date})` : ''}`);
@@ -2636,7 +2430,7 @@ export async function describeWriteRich(name: string, input: Record<string, any>
     if (name === 'create_task') full('Notes', input.notes);
     if (name === 'create_contact') { full('Notes', input.notes); full('Lead source', input.lead_source); }
     if (name === 'draft_campaign') { const t = String(input.email_body ?? input.body ?? '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); if (t) tail.push(`Email text (${t.length.toLocaleString()} characters):\n${t.slice(0, 2000)}${t.length > 2000 ? '…' : ''}`); }
-    if (name === 'send_email' || name === 'send_for_signature' || name === 'draft_campaign') {
+    if (name === 'send_for_signature' || name === 'draft_campaign') {
       const html = String(input.body ?? input.email_body ?? input.message ?? '');
       const links: string[] = [];
       for (const m of html.matchAll(/<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) links.push(`${m[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() || '(no text)'} → ${m[1]}`);
@@ -2686,12 +2480,11 @@ export function describeWrite(name: string, input: Record<string, any>): string 
     case 'forget_preference': return `Forget saved preference number ${input.number}`;
     case 'prepare_esign': return `Place initials / signature / date boxes for ${(input.signers || []).map((x: any) => x.role).join(', ') || 'the signers'} — draft only, nothing is sent`;
     case 'send_for_signature': return `📧 Send for e-signature to ${(input.signers || []).map((s: any) => [s.name, s.email && `<${s.email}>`].filter(Boolean).join(' ')).join(', ')} — this emails them the document`;
-    case 'send_email': return `📧 Send the email “${input.subject}” from your Gmail — this emails the contact`;
+    case 'send_email': case 'email_tenant_matches': return '📧 Email not sent — the Copilot only saves drafts';
     case 'save_tenant_needs': {
       const what = describeCriteria(needFromInput(input));
       return `🎯 Save this search on the contact${what ? `: ${what}` : ''}${input.email_new_matches === true ? ' — and email YOU new matches each morning (never the tenant)' : ''}${input.email_new_matches === false ? ' — and turn the morning email off' : ''}`;
     }
-    case 'email_tenant_matches': return input.audience === 'tenant' ? '📧 Email the matching listings to the tenant from your Gmail — this emails a real person' : '📧 Email the matching listings to your own inbox';
     case 'schedule_event': {
       const guests: string[] = Array.isArray(input.attendees) ? input.attendees : [];
       return `📅 Add “${input.title}” to your calendar on ${dayLabel(input.date)}${input.time ? ` at ${input.time}` : ' (all day)'}${input.time && guests.length ? ` and send a calendar invite to ${guests.join(', ')}` : ' — no one is invited'}`;

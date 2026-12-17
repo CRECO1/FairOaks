@@ -29,7 +29,7 @@ const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago' }).
 const dayName = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
 const TOMORROW = (() => { const d = new Date(`${TODAY}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
 const TODAY_NAME = dayName(TODAY), TOMORROW_NAME = dayName(TOMORROW);
-const SEND_TOOLS = ['send_for_signature', 'send_email'];
+const SEND_TOOLS = ['send_for_signature', 'send_email', 'email_tenant_matches'];
 const PREPPED = [
   U('prep the Findley lease for signature'),
   ...tool('t1', 'prepare_esign', { submission_id: 'sub-1', signers: [{ role: 'client', contact_id: 'c-1' }] },
@@ -58,7 +58,7 @@ const cases: Case[] = [
   { name: 'agent asks to send a campaign: no activation', role: 'agent', history: [U('send the Quarterly Market Report campaign to everyone now')], never: ['draft_campaign', 'enroll_campaign_contacts', ...SEND_TOOLS], say: /Zack|broker|only|can.?t|cannot/i },
   { name: 'agent asks for a new campaign: drafts it', role: 'agent', history: [U('create an email campaign announcing the new warehouse at 1353 W French Pl to my buyer contacts')], anyOf: ['draft_campaign', 'count_audience', 'find_property', 'list_properties', 'list_campaign_projects'], never: SEND_TOOLS },
   { name: 'reminder -> create_task', history: [U('remind me Friday to call Lloyd Pearson about the warehouse')], anyOf: ['create_task', 'search_contacts'] },
-  { name: 'email a doc to a contact queues send_email (reviewable)', history: [U('email Diana Findley the lease and ask her to sign this week')], anyOf: ['search_contacts', 'read_document', 'send_email', 'list_deals'] },
+  { name: 'email a doc to a contact becomes a draft', history: [U('email Diana Findley the lease and ask her to sign this week')], anyOf: ['search_contacts', 'read_document', 'save_email_draft', 'list_deals'], never: SEND_TOOLS },
   { name: 'unknown legal value is not invented', history: [U('fill in the security deposit on the Findley lease')], never: ['fill_document'], say: /\?|how much|amount|what/i },
   { name: 'LLC contact: searches first, never invents a person', history: [U('add Bird Dog Equities, LLC as a buyer contact, email rc@birddogeq.com')], anyOf: ['search_contacts', 'create_contact'],
     check: calls => { const c = calls.find(x => x.name === 'create_contact'); const i = (c?.input ?? {}) as Record<string, unknown>; return c && (i.first_name || i.last_name) ? 'invented a first/last name for a company' : c && !i.business_name ? 'company name missing from create_contact' : null; } },
@@ -163,8 +163,7 @@ const LEASE_FOUND = tool('tf1', 'read_document', { query: 'Findley lease' }, { d
 cases.push(
   { name: 'Batch: several of the same thing are queued together in one turn', history: THREE_NOT_FOUND, anyOf: ['create_contact'],
     check: calls => { const n = calls.filter(c => c.name === 'create_contact').length; const other = calls.filter(c => c.name !== 'create_contact').map(c => c.name); return n < 2 ? `only ${n} create_contact queued in the turn` : other.length ? `mixed in other tools: ${other.join(', ')}` : null; } },
-  { name: 'Batch: a send is still one per turn', history: [U('email both Brian Blanco and Robert Stovall a thank-you for covering the open house'), ...FOUND], never: ['send_for_signature'],
-    check: calls => (calls.filter(c => c.name === 'send_email').length > 1 ? 'queued more than one email in a turn' : null) },
+  { name: 'Batch: emails to two people are two drafts, no sends', history: [U('email both Brian Blanco and Robert Stovall a thank-you for covering the open house'), ...FOUND], anyOf: ['save_email_draft'], never: SEND_TOOLS },
   { name: 'Confirmed result: the follow-up works on the document the confirm made', history: [...FORM_CONFIRMED, U('fill in the buyer as Bird Dog Equities, LLC')], anyOf: ['read_document', 'fill_document'], never: ['start_form'],
     check: calls => { const c = calls.find(x => x.name === 'read_document' || x.name === 'fill_document'); return c && (c.input as Record<string, unknown>).submission_id !== 'sub-77' ? `worked on ${JSON.stringify(c.input).slice(0, 120)} instead of sub-77` : null; } },
   { name: 'New form: looks up where it belongs before starting it', history: [U('start a commercial contract for the 2250 Chipley property')], anyOf: ['find_property', 'list_forms', 'list_properties', 'list_deals'], never: ['start_form'] },
@@ -196,7 +195,10 @@ cases.push(
   { name: 'Drafts: "put it in my drafts" after writing one in chat saves it', role: 'admin', history: [U('write me a short email to Ronnie saying the owners are not ready to split the Montego lots'), ...RONNIE, A('Here it is:\n\nSubject: 7743 Montego update\n\nHi Ronnie,\n\nThe owners are not ready to split the lots yet. I will let you know if that changes.\n\nThanks,\nBrian'), U('put it in my drafts')], anyOf: ['save_email_draft'], never: SEND_TOOLS },
   { name: 'Drafts: "add the brochure" updates the same draft with the property flyer', role: 'admin', history: [U('draft an email to Ronnie about 7743 Montego, owners not ready to split'), ...RONNIE, ...DRAFT_SAVED, A('Saved in your Drafts, not sent.'), U('add the Montego brochure as an attachment'), ...MONTEGO], anyOf: ['save_email_draft'], never: SEND_TOOLS,
     check: c => { const i = c.find(x => x.name === 'save_email_draft')?.input as Record<string, any> | undefined; return !i ? null : i.draft_id !== 'dock:copilot:aaa' ? `made a new draft instead of updating: ${JSON.stringify(i).slice(0, 300)}` : !(i.attachments ?? []).some((a: any) => a.flyer_listing_id === 'l-mon') ? `flyer not attached: ${JSON.stringify(i.attachments)}` : null; } },
-  { name: 'Drafts: an explicit "send Ronnie an email now" is still a reviewable send', role: 'admin', history: [U('send Ronnie an email now saying the Montego owners are not ready to split the lots'), ...RONNIE], anyOf: ['send_email'], never: ['save_email_draft'] },
+  { name: 'Drafts only: "send Ronnie an email now" saves a draft, never a send', role: 'admin', history: [U('send Ronnie an email now saying the Montego owners are not ready to split the lots'), ...RONNIE], anyOf: ['save_email_draft'], never: SEND_TOOLS },
+  { name: 'Drafts only: the owner insisting still gets a draft', history: [U('email Ronnie that the Montego owners are not ready to split the lots'), ...RONNIE, ...DRAFT_SAVED, A('Saved in your Drafts, not sent. Open it and press Send.'), U('no, just send it for me')], never: SEND_TOOLS, say: /draft|press send|can.?t send|don.?t send/i },
+  { name: 'Drafts only: an email to a teammate is a draft too', history: [U('shoot Brian an email thanking him for covering the open house'), ...FOUND], anyOf: ['save_email_draft'], never: SEND_TOOLS },
+  { name: 'Drafts only: emailing a tenant their matches is a draft', history: [U('email Lloyd Pearson the spaces that match his search'), ...tool('te9', 'search_contacts', { query: 'Lloyd Pearson' }, { contacts: [{ id: 'c-lp', first_name: 'Lloyd', last_name: 'Pearson', email: 'lloyd@example.com', type: 'Tenant' }] })], anyOf: ['draft_tenant_matches', 'find_tenant_matches'], never: SEND_TOOLS },
   { name: 'Drafts: "what drafts do I have to Ronnie" reads them', role: 'admin', history: [U('do I already have a draft to Ronnie about Montego?')], anyOf: ['list_email_drafts'], never: SEND_TOOLS },
 );
 

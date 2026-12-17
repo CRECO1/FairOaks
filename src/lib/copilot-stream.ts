@@ -49,7 +49,7 @@ const STEP: Record<string, string> = {
   list_forms: 'Looking through the forms', autofill_loi: 'Pre-filling the letter of intent', draft_lease: 'Working out the lease terms',
   read_document: 'Reading the document', esign_status: 'Checking e-signature status', get_file_link: 'Getting the file', create_spreadsheet: 'Preparing the spreadsheet', record_call: 'Writing up the call',
   find_drive_items: 'Looking in My Drive', read_drive_doc: 'Reading the document',
-  save_email_draft: 'Writing the draft', list_email_drafts: 'Looking at your drafts',
+  save_email_draft: 'Writing the draft', draft_tenant_matches: 'Writing the draft', list_email_drafts: 'Looking at your drafts',
   lookup_texas_entity: 'Checking the Texas business record', list_campaign_projects: 'Checking campaigns', count_audience: 'Counting who that reaches',
   open_page: 'Opening that section', open_record: 'Opening it',
   web_search: 'Searching the web', web_fetch: 'Reading a web page',

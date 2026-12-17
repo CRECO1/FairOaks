@@ -127,7 +127,7 @@ const TOOL_LABEL: Record<string, string> = {
   create_contact: 'added a contact', update_contact: 'updated a contact', create_property: 'added a property',
   read_document: 'read a document', fill_document: 'filled in a document', edit_loi: 'edited a letter of intent', draft_campaign: 'drafted a campaign',
   get_file_link: 'got a file link', list_deal_files: 'looked at the deal’s files', save_preference: 'saved a preference', forget_preference: 'removed a preference',
-  save_email_draft: 'saved an email draft', list_email_drafts: 'looked at your drafts',
+  save_email_draft: 'saved an email draft', draft_tenant_matches: 'saved an email draft', list_email_drafts: 'looked at your drafts',
   open_record: 'opened a record', create_deal: 'created a deal', update_deal: 'updated a deal', web_search: 'searched the web', web_fetch: 'read a web page',
 };
 
@@ -381,7 +381,7 @@ export default function AssistantPanel({ token, userId, prefill, onClose, onNavi
 
   // Render each turn: user text, assistant text, and a subtle line of what tools ran.
   const saveIds = new Set<string>();
-  for (const m of messages) if (typeof m.content !== 'string') for (const b of m.content) if (b.type === 'tool_use' && b.name === 'save_email_draft' && b.id) saveIds.add(b.id);
+  for (const m of messages) if (typeof m.content !== 'string') for (const b of m.content) if (b.type === 'tool_use' && (b.name === 'save_email_draft' || b.name === 'draft_tenant_matches') && b.id) saveIds.add(b.id);
   const bubbles = messages.map((m, i) => {
     const txt = textOf(m.content);
     const tools = toolsOf(m.content);
