@@ -761,7 +761,7 @@ export default function CallingLog({ authToken, showToast, isAdmin, isSuperAdmin
                   {audio[c.id] && <audio controls autoPlay src={audio[c.id]} style={{ width: '100%', marginTop: 10, height: 36 }} />}
                   {openNow && (
                     <div style={{ marginTop: 10, borderTop: '1px solid #f1f2f4', paddingTop: 10 }}>
-                      {c.summary && <div style={{ fontSize: 13.5, color: 'var(--k-111)', background: 'var(--k-faf7ef)', borderLeft: '3px solid #c9922c', padding: '8px 10px', borderRadius: 4, marginBottom: 10 }}>{c.summary}</div>}
+                      {c.summary && <div className="crm-allow-copy" style={{ fontSize: 13.5, color: 'var(--k-111)', background: 'var(--k-faf7ef)', borderLeft: '3px solid #c9922c', padding: '8px 10px', borderRadius: 4, marginBottom: 10 }}>{c.summary}</div>}
                       {c.source === 'voicebot' ? (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13 }}>
                           {(turns[c.id] ?? []).length === 0 && c.transcript && <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', margin: 0, color: 'var(--k-374151)' }}>{c.transcript}</pre>}

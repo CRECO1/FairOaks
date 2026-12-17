@@ -167,7 +167,7 @@ export default function DealActivityTab(p: DealActivityTabProps) {
                     <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-ink,#111)' }}>{i.title}</span>
                     <span style={{ fontSize: 12, color: 'var(--c-faint,#9ca3af)' }}>{timeLabel(i.at)}{i.actor_id && names[i.actor_id] ? ` · ${names[i.actor_id]}` : ''}</span>
                   </div>
-                  {i.detail && <div style={{ fontSize: 13.5, color: 'var(--c-ink-2,#4b5563)', marginTop: 3, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><TaggedText text={i.detail} listings={p.listings ?? []} onOpen={p.onOpenListing} /></div>}
+                  {i.detail && <div className="crm-allow-copy" style={{ fontSize: 13.5, color: 'var(--c-ink-2,#4b5563)', marginTop: 3, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}><TaggedText text={i.detail} listings={p.listings ?? []} onOpen={p.onOpenListing} /></div>}
                 </div>
               </div>
             );

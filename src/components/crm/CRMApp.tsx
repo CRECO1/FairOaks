@@ -14718,7 +14718,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                     </div>
                   ) : c.notes ? (
                     <>
-                    <div style={{ background: 'var(--k-fffbeb)', border: '1px solid var(--k-fde68a)', borderRadius: 8, padding: '12px 14px', fontSize: 14, color: 'var(--k-374151)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}><TaggedText text={c.notes} listings={tagListings} onOpen={id => { setActiveClient(null); openEntity('listing', id); }} /></div>
+                    <div className="crm-allow-copy" style={{ background: 'var(--k-fffbeb)', border: '1px solid var(--k-fde68a)', borderRadius: 8, padding: '12px 14px', fontSize: 14, color: 'var(--k-374151)', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}><TaggedText text={c.notes} listings={tagListings} onOpen={id => { setActiveClient(null); openEntity('listing', id); }} /></div>
                     {(() => {
                       // The note names one of our properties by address but isn't tagged: one tap turns that address into the tag (nobody is notified).
                       const text = c.notes ?? '';
@@ -15143,7 +15143,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                                     <span title={`${stampFull} (${ta.label})`} style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--k-6b7280)', fontWeight: 600, whiteSpace: 'nowrap' }}>{stamp}</span>
                                   </div>
                                   {act.note && (
-                                    <div style={{ fontSize: 13, color: 'var(--k-6b7280)', lineHeight: 1.5, background: 'var(--k-f9fafb)', borderRadius: 6, padding: '6px 8px' }}><TaggedText text={act.note} listings={tagListings} onOpen={id => { setActiveClient(null); openEntity('listing', id); }} /></div>
+                                    <div className="crm-allow-copy" style={{ fontSize: 13, color: 'var(--k-6b7280)', lineHeight: 1.5, background: 'var(--k-f9fafb)', borderRadius: 6, padding: '6px 8px' }}><TaggedText text={act.note} listings={tagListings} onOpen={id => { setActiveClient(null); openEntity('listing', id); }} /></div>
                                   )}
                                 </div>
                               </div>

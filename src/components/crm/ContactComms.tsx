@@ -155,7 +155,7 @@ export default function ContactComms({ clientId, authToken, businessUnit, showTo
                       {c.ai_meta?.property ? <span style={{ marginLeft: 6, color: 'var(--k-374151)' }}>🏢 {String(c.ai_meta.property)}</span> : null}
                       {c.handled_at && <span style={{ marginLeft: 6, color: 'var(--k-15803d)', fontWeight: 700 }}>✓ handled</span>}
                     </div>
-                    {detail && <div style={{ fontSize: 13, color: 'var(--k-111)', marginTop: 2, whiteSpace: open ? 'pre-wrap' : 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{open ? (c.summary ? `${c.summary}${c.transcript ? `\n\n${c.transcript}` : ''}` : c.transcript) : detail}</div>}
+                    {detail && <div className={open ? 'crm-allow-copy' : undefined} onClick={e => { if (open && window.getSelection()?.toString()) e.stopPropagation(); }} style={{ fontSize: 13, color: 'var(--k-111)', marginTop: 2, whiteSpace: open ? 'pre-wrap' : 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{open ? (c.summary ? `${c.summary}${c.transcript ? `\n\n${c.transcript}` : ''}` : c.transcript) : detail}</div>}
                   </div>
                   {pending && <button onClick={() => handleCall(c)} disabled={busy === c.id} style={{ ...mini, background: '#c9922c', color: '#fff', border: 'none' }}>✓ Handled</button>}
                 </div>

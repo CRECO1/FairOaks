@@ -290,7 +290,7 @@ export default function DealMeetings({ dealId, clientId, clients = [], listings,
                     </>
                   )}
                 </div>
-                {m.note && <div style={{ fontSize: 13, color: 'var(--k-374151)', whiteSpace: 'pre-wrap', marginBottom: m.attendees.length ? 8 : 0 }}><TaggedText text={m.note} listings={listings ?? []} onOpen={onOpenListing} /></div>}
+                {m.note && <div className="crm-allow-copy" style={{ fontSize: 13, color: 'var(--k-374151)', whiteSpace: 'pre-wrap', marginBottom: m.attendees.length ? 8 : 0 }}><TaggedText text={m.note} listings={listings ?? []} onOpen={onOpenListing} /></div>}
                 {m.attendees.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                     <span style={{ fontSize: 12, color: 'var(--k-9ca3af)', fontWeight: 600 }}>👥</span>
