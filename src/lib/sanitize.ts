@@ -32,8 +32,8 @@ export function sanitizeHtml(dirty: string | null | undefined): string {
   ensureHooks();
   return DOMPurify.sanitize(dirty, {
     // Allowlist — explicitly safe tags only. Never include script/style/html/head/body/meta.
-    ALLOWED_TAGS: ['p','br','b','i','u','strong','em','a','ul','ol','li','h1','h2','h3','h4','h5','h6','span','div','table','thead','tbody','tfoot','tr','td','th','img','hr','blockquote','pre','code','small','sub','sup','s','strike','del','ins','caption','col','colgroup'],
-    ALLOWED_ATTR: ['href','target','rel','src','alt','width','height','style','class','align','valign','border','cellpadding','cellspacing','colspan','rowspan','title'],
+    ALLOWED_TAGS: ['p','br','b','i','u','strong','em','a','ul','ol','li','h1','h2','h3','h4','h5','h6','span','div','table','thead','tbody','tfoot','tr','td','th','img','hr','blockquote','pre','code','small','sub','sup','s','strike','del','ins','caption','col','colgroup','font'],
+    ALLOWED_ATTR: ['color','face','size','href','target','rel','src','alt','width','height','style','class','align','valign','border','cellpadding','cellspacing','colspan','rowspan','title'],
     // Force all links to be safe
     FORCE_BODY: true,
     // Strip any remaining dangerous protocols

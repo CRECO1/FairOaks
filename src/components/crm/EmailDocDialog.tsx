@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { repeatDialog } from '@/lib/repeat-dialog';
+import EmailToolbar, { EmailBodyStyle, EmailFontRow } from './EmailToolbar';
 
 // "Email as attachment" for a saved document (crm_form_submissions). Prefills To / subject / body
 // from /api/crm/doc-email, lets the agent edit, then sends the filled PDF through the Gmail route.
@@ -82,7 +83,12 @@ export default function EmailDocDialog({ submissionId, token, onClose, onSent }:
             <label style={LBL}>Subject</label>
             <input value={subject} onChange={e => setSubject(e.target.value)} style={{ ...INP, marginBottom: 12 }} />
             <label style={LBL}>Message</label>
-            <div ref={bodyRef} contentEditable suppressContentEditableWarning
+            <div style={{ border: '1px solid #e5e7eb', borderRadius: 8, marginBottom: 6 }}>
+              <EmailToolbar bodyRef={bodyRef} isMobile={false} />
+              <EmailFontRow bodyRef={bodyRef} isMobile={false} />
+            </div>
+            <EmailBodyStyle />
+            <div ref={bodyRef} className="crm-email-body" contentEditable suppressContentEditableWarning
               style={{ ...INP, minHeight: 180, maxHeight: '38vh', overflowY: 'auto', lineHeight: 1.5, fontSize: 14 }} />
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 12, fontSize: 13, color: '#374151', background: '#f3f4f6', border: '1px solid #e5e7eb', borderRadius: 8, padding: '6px 10px', maxWidth: '100%' }}>
               <span>📎</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pre.fileName}{mb}</span>

@@ -2,7 +2,7 @@
 
 import CrmAttachPicker from './CrmAttachPicker';
 import { AttachmentCards } from './AttachmentPreview';
-import EmailToolbar from './EmailToolbar';
+import EmailToolbar, { EmailBodyStyle, EmailFontRow } from './EmailToolbar';
 import { sendWarnings, type PreviewItem } from '@/lib/attachment-preview';
 import type { CrmAttachItem } from '@/lib/crm-attachments';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -245,12 +245,13 @@ export default function EmailComposer(p: EmailComposerProps) {
   };
   const [showCc, setShowCc] = useState(() => p.cc.trim().length > 0);
   const [showBcc, setShowBcc] = useState(() => (p.bcc ?? '').trim().length > 0);
-  const [showMore, setShowMore] = useState(false);
+  // On a computer the full toolbar is open unless this person closed it with Aa. A phone starts with the first row only.
+  const [showMore, setShowMore] = useState(!p.isMobile);
   // Desktop: the bottom bar hosts the Gmail-style tool icons (EmailToolbar portals into this element).
   const [slotEl, setSlotEl] = useState<HTMLElement | null>(null);
   // Desktop: the formatting row is tucked behind "Aa" (like Gmail); remember whether this agent likes it open.
-  useEffect(() => { if (p.isMobile) return; try { if (localStorage.getItem('crm-email-format') === '1') setShowMore(true); } catch { /* private mode */ } }, [p.isMobile]);
-  const toggleMore = () => setShowMore(v => { const n = !v; if (!p.isMobile) { try { localStorage.setItem('crm-email-format', n ? '1' : '0'); } catch { /* ignore */ } } return n; });
+  useEffect(() => { if (p.isMobile) return; try { setShowMore(localStorage.getItem('crm-email-toolbar') !== '0'); } catch { /* private mode */ } }, [p.isMobile]);
+  const toggleMore = () => setShowMore(v => { const n = !v; if (!p.isMobile) { try { localStorage.setItem('crm-email-toolbar', n ? '1' : '0'); } catch { /* ignore */ } } return n; });
   const [showTpl, setShowTpl] = useState(false);
   const [schedOpen, setSchedOpen] = useState(false);
   const [mine, setMine] = useState<Tpl[]>(() => loadMine()); // until the server answers (or if it can't), what this browser has
@@ -317,9 +318,7 @@ export default function EmailComposer(p: EmailComposerProps) {
   useEffect(() => { if (p.cc.trim()) setShowCc(true); }, [p.cc]);
   useEffect(() => { if (bcc.trim()) setShowBcc(true); }, [bcc]);
 
-  const cmd = (c: string, v?: string) => { p.bodyRef.current?.focus(); document.execCommand(c, false, v); };
   const tb = (extra?: React.CSSProperties): React.CSSProperties => ({ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: p.isMobile ? 40 : 32, height: p.isMobile ? 40 : 32, padding: '0 6px', background: 'none', border: 'none', borderRadius: 6, cursor: 'pointer', color: 'var(--k-374151)', fontSize: 14, fontFamily: "'DM Sans',sans-serif", ...extra });
-  const sep = <span style={{ width: 1, height: 18, background: 'var(--k-e5e7eb)', margin: '0 4px', flexShrink: 0 }} />;
 
   // ── draft: restore on open, autosave as you type, keep it when the window is closed ──
   const lastRef = useRef({ subject: p.subject, to, moreTo: p.moreTo, cc: p.cc, bcc });
@@ -1022,32 +1021,11 @@ export default function EmailComposer(p: EmailComposerProps) {
             <button type="button" onClick={saveCurrent} style={{ marginTop: 10, background: 'none', border: 'none', cursor: 'pointer', color: '#c9922c', fontSize: 12, fontWeight: 700, padding: '6px 0', fontFamily: "'DM Sans',sans-serif" }}>＋ Save what I’ve written as a template</button>
           </div>
         )}
-        {showMore && (
-          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '4px 8px', background: 'var(--k-f9fafb)', borderBottom: '1px solid var(--k-f3f4f6)' }}>
-            <select aria-label="Font family" defaultValue="Arial" onChange={e => cmd('fontName', e.target.value)} style={{ height: p.isMobile ? 40 : 30, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 13, padding: '0 6px' }}>
-              {['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana', 'Trebuchet MS'].map(f => <option key={f} value={f}>{f}</option>)}
-            </select>
-            <select aria-label="Font size" defaultValue="3" onChange={e => cmd('fontSize', e.target.value)} style={{ height: p.isMobile ? 40 : 30, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 13, padding: '0 6px' }}>
-              {[['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '36']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-            <label title="Text color" aria-label="Text color" style={{ ...tb({ position: 'relative', flexDirection: 'column', gap: 0 }) }}>
-              <span style={{ fontWeight: 800, fontSize: 14, lineHeight: 1 }}>A</span>
-              <span style={{ display: 'block', height: 3, width: 14, background: '#c9922c', borderRadius: 1, marginTop: 1 }} />
-              <input type="color" defaultValue="#000000" onChange={e => cmd('foreColor', e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }} />
-            </label>
-            {sep}
-            <button type="button" onMouseDown={e => { e.preventDefault(); cmd('justifyLeft'); }} aria-label="Align left" title="Align left" style={tb()}><svg width="14" height="11" viewBox="0 0 14 11" fill="currentColor"><rect x="0" y="0" width="14" height="2" rx="1"/><rect x="0" y="4.5" width="9" height="2" rx="1"/><rect x="0" y="9" width="12" height="2" rx="1"/></svg></button>
-            <button type="button" onMouseDown={e => { e.preventDefault(); cmd('justifyCenter'); }} aria-label="Align center" title="Align center" style={tb()}><svg width="14" height="11" viewBox="0 0 14 11" fill="currentColor"><rect x="0" y="0" width="14" height="2" rx="1"/><rect x="2.5" y="4.5" width="9" height="2" rx="1"/><rect x="1" y="9" width="12" height="2" rx="1"/></svg></button>
-            <button type="button" onMouseDown={e => { e.preventDefault(); cmd('justifyRight'); }} aria-label="Align right" title="Align right" style={tb()}><svg width="14" height="11" viewBox="0 0 14 11" fill="currentColor"><rect x="0" y="0" width="14" height="2" rx="1"/><rect x="5" y="4.5" width="9" height="2" rx="1"/><rect x="2" y="9" width="12" height="2" rx="1"/></svg></button>
-            {sep}
-            <button type="button" onMouseDown={e => { e.preventDefault(); cmd('outdent'); }} aria-label="Outdent" title="Outdent" style={tb({ fontSize: 13 })}>⇤</button>
-            <button type="button" onMouseDown={e => { e.preventDefault(); cmd('indent'); }} aria-label="Indent" title="Indent" style={tb({ fontSize: 13 })}>⇥</button>
-          </div>
-        )}
+        {showMore && <EmailFontRow bodyRef={p.bodyRef} isMobile={p.isMobile} onChange={() => { syncMirror(); scheduleSave(); }} />}
 
         {/* Body. The app's global reset strips paragraph spacing, list bullets and quote styling, so an email with paragraphs or a
             list ran together as one crammed block in the editor (the recipient's Gmail showed it fine). Restore normal email typography here. */}
-        <style>{'.crm-email-body p{margin:0 0 .85em}.crm-email-body ul{list-style:disc;margin:0 0 .85em;padding-left:1.6em}.crm-email-body ol{list-style:decimal;margin:0 0 .85em;padding-left:1.6em}.crm-email-body li{margin:0 0 .3em}.crm-email-body blockquote{margin:.6em 0 .6em .8ex;padding-left:1.2ex;border-left:2px solid var(--k-d1d5db,#d1d5db);color:var(--k-6b7280,#6b7280)}.crm-email-body h1,.crm-email-body h2,.crm-email-body h3{margin:0 0 .6em;font-weight:700}.crm-email-body a{color:var(--k-1d4ed8,#1d4ed8);text-decoration:underline}.crm-email-body>:last-child{margin-bottom:0}'}</style>
+        <EmailBodyStyle />
         <div
           ref={p.bodyRef}
           className="crm-email-body"

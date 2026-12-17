@@ -41,11 +41,12 @@ export function normalizeLink(raw: string): string | null {
 export default function EmailToolbar(p: {
   bodyRef: React.RefObject<HTMLDivElement | null>;
   isMobile: boolean;
-  showTpl: boolean; onToggleTpl: () => void;
-  showMore: boolean; onToggleMore: () => void;
+  /** Templates and the Aa toggle belong to the full composer; the smaller editors leave them out. */
+  showTpl?: boolean; onToggleTpl?: () => void;
+  showMore?: boolean; onToggleMore?: () => void;
   onDealDocs?: () => void;
   onAttach?: () => void;
-  attachCount: number;
+  attachCount?: number;
   /** Desktop: the composer's bottom bar. Aa / attach / link / deal docs / templates render there (Gmail-style) and the formatting row only shows when Aa is on. */
   slot?: HTMLElement | null;
   /** Called after a change made by a toolbar button, so the composer can autosave. */
@@ -145,7 +146,7 @@ export default function EmailToolbar(p: {
   const bottomActions = bottom ? createPortal(
     <>
       <button type="button" onClick={p.onToggleMore} aria-label="Formatting options" aria-pressed={p.showMore} title={`Formatting options (${smod}F)`} style={ib(p.showMore, { fontSize: 15, fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: 3 })}>A<span style={{ fontSize: 11, textDecoration: 'none', marginLeft: 1 }}>a</span></button>
-      {p.onAttach && <button type="button" onClick={p.onAttach} aria-label="Attach files" title={`Attach files from your computer (${smod}A)`} style={ib(false, { position: 'relative' })}>{ico(I.clip.props.children, 18)}{p.attachCount > 0 && <span style={{ position: 'absolute', top: 1, right: 0, background: '#c9922c', color: '#fff', borderRadius: 8, fontSize: 10, fontWeight: 700, minWidth: 15, height: 15, lineHeight: '15px', textAlign: 'center', padding: '0 3px' }}>{p.attachCount}</span>}</button>}
+      {p.onAttach && <button type="button" onClick={p.onAttach} aria-label="Attach files" title={`Attach files from your computer (${smod}A)`} style={ib(false, { position: 'relative' })}>{ico(I.clip.props.children, 18)}{(p.attachCount ?? 0) > 0 && <span style={{ position: 'absolute', top: 1, right: 0, background: '#c9922c', color: '#fff', borderRadius: 8, fontSize: 10, fontWeight: 700, minWidth: 15, height: 15, lineHeight: '15px', textAlign: 'center', padding: '0 3px' }}>{p.attachCount}</span>}</button>}
       <button type="button" onMouseDown={e => { e.preventDefault(); openLink(); }} aria-label="Add link" title={`Add or edit link (${mod}K)`} style={ib(on.link || !!link)}>{ico(I.link.props.children, 18)}</button>
       {p.onDealDocs && <button type="button" onClick={p.onDealDocs} aria-label="Attach from the deal" title="Attach a document from this deal — nothing to download (no shortcut)" style={ib()}>{ico(I.folder.props.children, 18)}</button>}
       <button type="button" onClick={p.onToggleTpl} aria-label="Templates" aria-expanded={p.showTpl} title="Templates" style={ib(p.showTpl)}>{ico(I.tpl.props.children, 18)}</button>
@@ -178,11 +179,11 @@ export default function EmailToolbar(p: {
         {sep}
         {fmt('Add link', `Add or edit link (${mod}K)`, on.link || !!link, openLink, I.link)}
         {fmt('Clear formatting', 'Clear formatting — plain text again', false, () => { run('removeFormat'); run('unlink'); }, I.clear)}
-        {sep}
-        {!bottom && <button type="button" onClick={p.onToggleTpl} aria-label="Templates" aria-expanded={p.showTpl} title="Templates" style={btn(p.showTpl, { fontSize: 13, fontWeight: 600 })}>{I.tpl}{!p.isMobile && 'Templates'}</button>}
-        {!bottom && <button type="button" onClick={p.onToggleMore} aria-label="More formatting" aria-expanded={p.showMore} title="Font, size, colour, alignment" style={btn(p.showMore, { fontSize: 13, fontWeight: 700 })}>Aa</button>}
+        {(p.onToggleTpl || p.onToggleMore) && sep}
+        {!bottom && p.onToggleTpl && <button type="button" onClick={p.onToggleTpl} aria-label="Templates" aria-expanded={p.showTpl} title="Templates" style={btn(p.showTpl, { fontSize: 13, fontWeight: 600 })}>{I.tpl}{!p.isMobile && 'Templates'}</button>}
+        {!bottom && p.onToggleMore && <button type="button" onClick={p.onToggleMore} aria-label="More formatting" aria-expanded={p.showMore} title="Font, size, colour, alignment" style={btn(p.showMore, { fontSize: 13, fontWeight: 700 })}>Aa</button>}
         {!p.isMobile && !bottom && p.onDealDocs && <button type="button" onClick={p.onDealDocs} aria-label="Attach from the deal" title="Attach a document from this deal — nothing to download" style={btn(false, { marginLeft: 'auto', fontSize: 13, fontWeight: 600 })}>{I.folder}Deal docs</button>}
-        {!p.isMobile && !bottom && p.onAttach && <button type="button" onClick={p.onAttach} aria-label="Attach files" title="Attach files from your computer" style={btn(false, { marginLeft: p.onDealDocs ? 0 : 'auto', fontSize: 13, fontWeight: 600 })}>{I.clip}Attach{p.attachCount > 0 && <span style={{ background: '#c9922c', color: '#fff', borderRadius: 9, fontSize: 11, fontWeight: 700, minWidth: 18, height: 18, lineHeight: '18px', textAlign: 'center', padding: '0 5px' }}>{p.attachCount}</span>}</button>}
+        {!p.isMobile && !bottom && p.onAttach && <button type="button" onClick={p.onAttach} aria-label="Attach files" title="Attach files from your computer" style={btn(false, { marginLeft: p.onDealDocs ? 0 : 'auto', fontSize: 13, fontWeight: 600 })}>{I.clip}Attach{(p.attachCount ?? 0) > 0 && <span style={{ background: '#c9922c', color: '#fff', borderRadius: 9, fontSize: 11, fontWeight: 700, minWidth: 18, height: 18, lineHeight: '18px', textAlign: 'center', padding: '0 5px' }}>{p.attachCount}</span>}</button>}
       </div>}
 
       {link && (
@@ -198,5 +199,46 @@ export default function EmailToolbar(p: {
         </div>
       )}
     </>
+  );
+}
+
+/** Normal email typography for any editable message body. The app's global reset strips list bullets, numbers and paragraph spacing. */
+export function EmailBodyStyle() {
+  return <style>{'.crm-email-body p{margin:0 0 .85em}.crm-email-body ul{list-style:disc;margin:0 0 .85em;padding-left:1.6em}.crm-email-body ol{list-style:decimal;margin:0 0 .85em;padding-left:1.6em}.crm-email-body li{margin:0 0 .3em}.crm-email-body blockquote{margin:.6em 0 .6em .8ex;padding-left:1.2ex;border-left:2px solid var(--k-d1d5db,#d1d5db);color:var(--k-6b7280,#6b7280)}.crm-email-body h1,.crm-email-body h2,.crm-email-body h3{margin:0 0 .6em;font-weight:700}.crm-email-body a{color:var(--k-1d4ed8,#1d4ed8);text-decoration:underline}.crm-email-body>:last-child{margin-bottom:0}'}</style>;
+}
+
+/** Second row of the full toolbar: font, size, colour, alignment, indent. */
+export function EmailFontRow(p: { bodyRef: React.RefObject<HTMLDivElement | null>; isMobile: boolean; onChange?: () => void }) {
+  const cmd = (c: string, v?: string) => { p.bodyRef.current?.focus(); document.execCommand(c, false, v); p.onChange?.(); };
+  const tb = (extra?: React.CSSProperties): React.CSSProperties => ({ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: p.isMobile ? 40 : 32, height: p.isMobile ? 40 : 32, padding: '0 6px', background: 'none', border: 'none', borderRadius: 6, cursor: 'pointer', color: 'var(--k-374151)', fontSize: 14, fontFamily: "'DM Sans',sans-serif", ...extra });
+  const sel: React.CSSProperties = { height: p.isMobile ? 40 : 30, border: '1px solid var(--k-e5e7eb)', borderRadius: 6, background: 'var(--k-fff)', color: 'var(--k-374151)', fontSize: 13, padding: '0 6px' };
+  const sep = <span aria-hidden style={{ width: 1, height: 18, background: 'var(--k-e5e7eb)', margin: '0 4px', flexShrink: 0 }} />;
+  const btn = (c: string, label: string, content: React.ReactNode) => (
+    <button type="button" onMouseDown={e => { e.preventDefault(); cmd(c); }} aria-label={label} title={label} style={tb({ fontSize: 13 })}>{content}</button>
+  );
+  const lines = (a: [number, number], b: [number, number], c: [number, number]) => (
+    <svg width="14" height="11" viewBox="0 0 14 11" fill="currentColor" aria-hidden>{[a, b, c].map(([x, w], i) => <rect key={i} x={x} y={i * 4.5} width={w} height="2" rx="1" />)}</svg>
+  );
+  return (
+    <div role="toolbar" aria-label="Font and alignment" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '4px 8px', background: 'var(--k-f9fafb)', borderBottom: '1px solid var(--k-f3f4f6)' }}>
+      <select aria-label="Font family" defaultValue="Arial" onChange={e => cmd('fontName', e.target.value)} style={sel}>
+        {['Arial', 'Georgia', 'Times New Roman', 'Courier New', 'Verdana', 'Trebuchet MS'].map(f => <option key={f} value={f}>{f}</option>)}
+      </select>
+      <select aria-label="Font size" defaultValue="3" onChange={e => cmd('fontSize', e.target.value)} style={sel}>
+        {[['1', '8'], ['2', '10'], ['3', '12'], ['4', '14'], ['5', '18'], ['6', '24'], ['7', '36']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+      <label title="Text color" aria-label="Text color" style={tb({ position: 'relative', flexDirection: 'column', gap: 0 })}>
+        <span style={{ fontWeight: 800, fontSize: 14, lineHeight: 1 }}>A</span>
+        <span style={{ display: 'block', height: 3, width: 14, background: '#c9922c', borderRadius: 1, marginTop: 1 }} />
+        <input type="color" defaultValue="#000000" onChange={e => cmd('foreColor', e.target.value)} style={{ position: 'absolute', inset: 0, opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }} />
+      </label>
+      {sep}
+      {btn('justifyLeft', 'Align left', lines([0, 14], [0, 9], [0, 12]))}
+      {btn('justifyCenter', 'Align center', lines([0, 14], [2.5, 9], [1, 12]))}
+      {btn('justifyRight', 'Align right', lines([0, 14], [5, 9], [2, 12]))}
+      {sep}
+      {btn('outdent', 'Outdent', '⇤')}
+      {btn('indent', 'Indent', '⇥')}
+    </div>
   );
 }

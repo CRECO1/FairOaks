@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { chicagoLocalToUTC, chicagoToday } from '@/lib/chicago-time';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { MessageFrame } from './MessageFrame';
+import EmailToolbar, { EmailBodyStyle, EmailFontRow } from './EmailToolbar';
 import { confirmDialog } from '@/lib/confirm-dialog';
 import { repeatDialog } from '@/lib/repeat-dialog';
 
@@ -56,8 +57,6 @@ export default function ScheduledEmails({ isMobile, notify }: { isMobile: boolea
   };
   const editing_ = !!form;
   useEffect(() => { if (editing_) bodyRef.current?.focus(); }, [editing_, openId]);
-  // Bold / italic / underline on the selection (the buttons keep the selection by not taking focus).
-  const fmt = (cmd: 'bold' | 'italic' | 'underline') => { bodyRef.current?.focus(); document.execCommand(cmd); setDirty(true); };
   // Pasting brings the other page's fonts and colours with it; keep just the words.
   const pastePlain = (e: React.ClipboardEvent) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); };
   const saveEdit = async (it: Item) => {
@@ -162,13 +161,12 @@ export default function ScheduledEmails({ isMobile, notify }: { isMobile: boolea
                         <input value={form[k]} onChange={e => setForm({ ...form, [k]: e.target.value })} placeholder={k === 'cc' ? '(optional)' : ''} style={{ flex: 1, minWidth: 0, height: isMobile ? 40 : 32, padding: '0 10px', border: '1px solid var(--k-d1d5db)', borderRadius: 8, fontSize: 14, fontFamily: "'DM Sans',sans-serif", background: 'var(--k-fff)', color: 'var(--k-111)' }} />
                       </label>
                     ))}
-                    <div role="toolbar" aria-label="Text formatting" style={{ display: 'flex', gap: 4, marginTop: 6 }}>
-                      {([['bold', 'B', 800, 'normal', 'none'], ['italic', 'I', 600, 'italic', 'none'], ['underline', 'U', 600, 'normal', 'underline']] as const).map(([cmd, label, w, st, dec]) => (
-                        <button key={cmd} type="button" title={cmd[0].toUpperCase() + cmd.slice(1)} aria-label={cmd} onMouseDown={e => e.preventDefault()} onClick={() => fmt(cmd)}
-                          style={{ ...btn, minHeight: isMobile ? 36 : 28, minWidth: 32, padding: '0 8px', fontWeight: w, fontStyle: st, textDecoration: dec }}>{label}</button>
-                      ))}
+                    <div style={{ marginTop: 6, background: 'var(--k-fff)', border: '1px solid var(--k-d1d5db)', borderRadius: 8 }}>
+                      <EmailToolbar bodyRef={bodyRef} isMobile={isMobile} onChange={() => setDirty(true)} />
+                      <EmailFontRow bodyRef={bodyRef} isMobile={isMobile} onChange={() => setDirty(true)} />
                     </div>
-                    <div ref={bodyRef} contentEditable suppressContentEditableWarning onInput={() => setDirty(true)} onPaste={pastePlain} aria-label="Email text" aria-multiline="true" role="textbox"
+                    <EmailBodyStyle />
+                    <div ref={bodyRef} className="crm-email-body" contentEditable suppressContentEditableWarning onInput={() => setDirty(true)} onPaste={pastePlain} aria-label="Email text" aria-multiline="true" role="textbox"
                       onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); void (async () => { if (await okToLeave()) closeEdit(); })(); } }}
                       style={{ marginTop: 4, background: '#fff', color: '#222', border: '1px solid var(--k-d1d5db)', borderRadius: 8, padding: '14px 16px', fontSize: 14, lineHeight: 1.55, minHeight: 160, maxHeight: 420, overflowY: 'auto', overflowWrap: 'anywhere', outline: 'none' }}
                       dangerouslySetInnerHTML={{ __html: sanitizeHtml(pv.body) }} />

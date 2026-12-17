@@ -11,6 +11,7 @@ import { businessMinutesBetween, fmtMins, stlTone, STL_COLORS, STL_LATE_MIN, wai
 import { createClient as createBrowserClient } from '@/lib/supabase/client';
 import { sanitizeHtml, sanitizeEmailHtml } from '@/lib/sanitize';
 import EmailComposer, { loadFollowUp, type Suggestion } from './EmailComposer';
+import EmailToolbar, { EmailBodyStyle, EmailFontRow } from './EmailToolbar';
 import { bestPhone, phoneChoices } from '@/lib/primary-phone';
 import MfaChallenge from './MfaChallenge';
 import MfaSettings from './MfaSettings';
@@ -11762,35 +11763,16 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                             />
                           ) : (
                             <>
-                              {/* Rich text toolbar */}
-                              <div style={{ marginTop: 4, border: '1px solid var(--k-d1d5db)', borderRadius: '6px 6px 0 0', background: 'var(--k-f9fafb)', padding: '6px 10px', display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
-                                {[
-                                  { label: 'B', cmd: 'bold', title: 'Bold', style: { fontWeight: 700 } },
-                                  { label: 'I', cmd: 'italic', title: 'Italic', style: { fontStyle: 'italic' } },
-                                  { label: 'U', cmd: 'underline', title: 'Underline', style: { textDecoration: 'underline' } },
-                                ].map(btn => (
-                                  <button key={btn.cmd} type="button" title={btn.title} aria-label={btn.title}
-                                    onMouseDown={e => { e.preventDefault(); document.execCommand(btn.cmd, false); emailEditorRef.current?.focus(); setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body })); }}
-                                    style={{ ...btn.style, background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 4, width: 28, height: 26, cursor: 'pointer', fontSize: 14, fontFamily: "'DM Sans',sans-serif", display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                    {btn.label}
-                                  </button>
-                                ))}
-                                <div style={{ width: 1, height: 20, background: 'var(--k-e5e7eb)', margin: '0 2px' }} />
+                              {/* Rich text toolbar: the same full bar as the email composer, then the merge fields */}
+                              <div style={{ marginTop: 4, border: '1px solid var(--k-d1d5db)', borderBottom: 'none', borderRadius: '6px 6px 0 0', background: 'var(--k-fff)' }}>
+                                <EmailToolbar bodyRef={emailEditorRef} isMobile={isMobile} onChange={() => setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body }))} />
+                                <EmailFontRow bodyRef={emailEditorRef} isMobile={isMobile} onChange={() => setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body }))} />
+                              </div>
+                              <EmailBodyStyle />
+                              <div style={{ border: '1px solid var(--k-d1d5db)', borderTop: 'none', background: 'var(--k-f9fafb)', padding: '6px 10px', display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
                                 <button type="button" title="Heading" aria-label="Heading"
                                   onMouseDown={e => { e.preventDefault(); document.execCommand('formatBlock', false, 'h3'); emailEditorRef.current?.focus(); setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body })); }}
                                   style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 4, height: 26, padding: '0 8px', cursor: 'pointer', fontSize: 12, fontWeight: 700, fontFamily: "'DM Sans',sans-serif" }}>H</button>
-                                <button type="button" title="Bullet List" aria-label="Bullet list"
-                                  onMouseDown={e => { e.preventDefault(); document.execCommand('insertUnorderedList', false); emailEditorRef.current?.focus(); setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body })); }}
-                                  style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 4, width: 28, height: 26, cursor: 'pointer', fontSize: 14, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>•</button>
-                                <button type="button" title="Insert Link" aria-label="Insert link"
-                                  onMouseDown={e => {
-                                    e.preventDefault();
-                                    const url = window.prompt('Enter URL (e.g. https://fairoaksrealtygroup.com):');
-                                    if (url) { document.execCommand('createLink', false, url); const links = emailEditorRef.current?.querySelectorAll('a'); links?.forEach(a => { a.target = '_blank'; a.rel = 'noopener'; }); }
-                                    emailEditorRef.current?.focus();
-                                    setNewCampaign(prev => ({ ...prev, email_body: emailEditorRef.current?.innerHTML ?? prev.email_body }));
-                                  }}
-                                  style={{ background: 'var(--k-fff)', border: '1px solid var(--k-e5e7eb)', borderRadius: 4, height: 26, padding: '0 8px', cursor: 'pointer', fontSize: 13, fontFamily: "'DM Sans',sans-serif", display: 'flex', alignItems: 'center', gap: 4 }}>🔗 Link</button>
                                 <div style={{ width: 1, height: 20, background: 'var(--k-e5e7eb)', margin: '0 2px' }} />
                                 {/* Merge field chips */}
                                 {['{{first_name}}','{{full_name}}','{{agent_name}}','{{agent_phone}}','{{unsubscribe_url}}'].map(f => (
@@ -11810,6 +11792,7 @@ export default function CRMApp({ businessUnit }: { businessUnit: BusinessUnit })
                               <div
                                 key={`editor-${activeCampaign?.id ?? 'new'}`}
                                 ref={emailEditorRef}
+                                className="crm-email-body"
                                 contentEditable
                                 spellCheck
                                 suppressContentEditableWarning
